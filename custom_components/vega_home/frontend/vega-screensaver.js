@@ -1,8 +1,8 @@
-import {expandImageURL,randomImageSource} from './vega-wallpaper.js?v=v202c1';
+import {expandImageURL,randomImageSource} from './vega-wallpaper.js?v=v203c1';
 
 /* VEGA HOME: independent A/B/C surface coordinator; pointer-safe media seek unchanged. */
 
-import {installLockScreenPower} from './vega-screen-power.js?v=v202c1';
+import {installLockScreenPower} from './vega-screen-power.js?v=v203c1';
 export function installVegaScreensaver(panel) {
   if (panel._screensaver) return panel._screensaver;
 
@@ -2719,7 +2719,7 @@ export function installVegaScreensaver(panel) {
 
   function armIdle() {
     clearTimeout(idleTimer);
-    if (lockAllowed()&&idleOverrideMs>0&&!disposed&&!active&&!closing&&!suspended) {
+    if (lockAllowed()&&idleOverrideMs>0&&!disposed&&!active&&!closing&&!suspended&&!panel._surface?.hasPopup()) {
       idleTimer = setTimeout(start, idleOverrideMs);
     }
   }
@@ -2783,7 +2783,7 @@ export function installVegaScreensaver(panel) {
   }
 
   function start({instant=false}={}) {
-    if (!lockAllowed()||active||closing||disposed||(suspended&&!instant))return;
+    if (!lockAllowed()||active||closing||disposed||((suspended||panel._surface?.hasPopup())&&!instant))return;
     cancelSurfaceTransition();
     clearMiniFade();
     active=true;
@@ -3134,6 +3134,7 @@ export function installVegaScreensaver(panel) {
       clearTimeout(idleTimer);
     },
     resume() {
+      if(panel._surface?.hasPopup())return;
       suspended = false;
       armIdle();
     },

@@ -4,7 +4,7 @@
 export function installVegaMusicPage(panel) {
   if(panel._musicPage)return panel._musicPage;
   const root=panel.shadowRoot;
-  const css=document.createElement('link');css.rel='stylesheet';css.href='/vega_home_static/vega-music-page.css?v=v202c1';root.append(css);
+  const css=document.createElement('link');css.rel='stylesheet';css.href='/vega_home_static/vega-music-page.css?v=v203c1';root.append(css);
   const page=document.createElement('section');page.className='amp-page';page.hidden=true;
   page.innerHTML=`<div class="amp-content"><header class="amp-header">
     <button type="button" class="amp-home" data-music-action="back" data-i18n-aria="music.back" aria-label="">‹</button>
@@ -72,7 +72,7 @@ export function installVegaMusicPage(panel) {
     if(exitDestination==='lock')panel._screensaver?.uncoverMusic?.();
     else if(exitDestination==='home'){
       panel.updateHomeStates?.();
-      if(!panel._surface?.hasModal()&&!(panel.tab===1&&panel.cameraConfig()))panel._screensaver?.resume?.();
+      if(!panel._surface?.hasPopup())panel._screensaver?.resume?.();
     }
   }
   async function closePage({success=false,playback=false,home=false}={}){
@@ -147,11 +147,11 @@ export function installVegaMusicPage(panel) {
     }catch(error){if(disposed||!open||seq!==request)return;console.error('VEGA browse_media:',error);results=[];$('.amp-status').textContent='!';say('music.playlistsError');}
     finally{if(seq===request){loading=false;render();}}
   }
-  function closeMenu(){menuItem=null;$('.amp-play-menu').hidden=true;$('.amp-menu-scrim').hidden=true;}
+  function closeMenu(){menuItem=null;$('.amp-play-menu').hidden=true;$('.amp-menu-scrim').hidden=true;panel._surface?.untrack('music-menu');}
   const actions=[['play','music.keepQueue'],['next','music.nextKeepQueue'],['add','music.appendQueue'],['replace','music.replaceQueue'],['replace_next','music.replaceNext'],['shuffle','music.shufflePlay']];
   function showMenu(item,button){if(!playable(item))return;menuItem=item;
     const menu=$('.amp-play-menu');renderMenuItems();
-    $('.amp-menu-scrim').hidden=false;menu.hidden=false;
+    $('.amp-menu-scrim').hidden=false;menu.hidden=false;panel._surface?.track('music-menu',closeMenu);
     const rect=button.getBoundingClientRect(),bounds=page.getBoundingClientRect(),width=252;
     menu.style.left=`${Math.max(bounds.left+8,Math.min(rect.right-width,bounds.right-width-8))}px`;
     const top=bounds.top+(parseFloat(getComputedStyle(page).paddingTop)||8);
@@ -253,7 +253,7 @@ export function installVegaMusicPage(panel) {
     },
     close:closePage,isOpen:()=>open,onHass:maybeFinish,onLockAvailabilityChange,
     onLanguageChange(){applyLanguage();if(open)render();},
-    destroy(){disposed=true;if(exitDestination==='lock')panel._screensaver?.uncoverMusic?.();clearTimeout(toastTimer);clearTimeout(pendingTimer);clearTimeout(exitTimer);++request;
+    destroy(){disposed=true;closeMenu();if(exitDestination==='lock')panel._screensaver?.uncoverMusic?.();clearTimeout(toastTimer);clearTimeout(pendingTimer);clearTimeout(exitTimer);++request;
       window.removeEventListener('keydown',onKey);page.removeEventListener('click',onClick);page.remove();css.remove();
       if(panel._musicPage===api)panel._musicPage=null;
     }

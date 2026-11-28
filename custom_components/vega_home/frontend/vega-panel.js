@@ -1,10 +1,10 @@
-import {DEFAULT_ICONS,normalizeIcon,entityKind,mdiIconMarkup,paletteStyle,MDI_READY} from './vega-icons.js?v=v202c1';
-import {fanCapabilities,climateControls,monitoredPlayers} from './vega-device-model.js?v=v202c1';
-import {installVegaLocale,LOCALE_WORDS,LANGUAGE_META} from './vega-i18n.js?v=v202c1';
-import { installVegaConfiguration } from './vega-config.js?v=v202c1';
-import { installVegaAppearance } from "./vega-v41.js?v=v202c1";
-import { installVegaSurface } from "./vega-surface.js?v=v202c1";
-import {vegaRequest} from './vega-request.js?v=v202c1';
+import {DEFAULT_ICONS,normalizeIcon,entityKind,mdiIconMarkup,paletteStyle,MDI_READY} from './vega-icons.js?v=v203c1';
+import {fanCapabilities,climateControls,monitoredPlayers} from './vega-device-model.js?v=v203c1';
+import {installVegaLocale,LOCALE_WORDS,LANGUAGE_META} from './vega-i18n.js?v=v203c1';
+import { installVegaConfiguration } from './vega-config.js?v=v203c1';
+import { installVegaAppearance } from "./vega-v41.js?v=v203c1";
+import { installVegaSurface } from "./vega-surface.js?v=v203c1";
+import {vegaRequest} from './vega-request.js?v=v203c1';
 const DEVICE_MEMORY_FIELDS = {
   light:['brightness','color_mode','color_temp_kelvin','hs_color','effect'],
   climate:['temperature','fan_mode','swing_mode','swing_horizontal_mode','target_temp_high','target_temp_low','preset_mode'],
@@ -77,7 +77,7 @@ class VegaHomePanel extends HTMLElement {
   // The version displayed by every settings/editor dialog follows the HA
   // integration manifest so dialogs display the current integration version.
   get releaseVersion() {
-    return this._panelInfo?.config?.integration_version || '2.0.2';
+    return this._panelInfo?.config?.integration_version || '2.0.3';
   }
 
   /* KẾT NỐI HOME ASSISTANT */
@@ -183,9 +183,9 @@ class VegaHomePanel extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
       <style>${this.styles()}</style>
-      <link rel="stylesheet" href="/vega_home_static/vega-style.css?v=v202c1">
-      <link rel="stylesheet" href="/vega_home_static/vega-v41.css?v=v202c1">
-      <link rel="stylesheet" href="/vega_home_static/vega-setup.css?v=v202c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-style.css?v=v203c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-v41.css?v=v203c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-setup.css?v=v203c1">
 
       <div class="app">
 
@@ -342,12 +342,12 @@ class VegaHomePanel extends HTMLElement {
     if(!this.isLockAllowed())return Promise.resolve(null);
     if(this._screensaver)return Promise.resolve(this._screensaver);
     if(this._screensaverLoading)return this._screensaverLoading;
-    this._screensaverLoading=import("/vega_home_static/vega-screensaver.js?v=v202c1")
+    this._screensaverLoading=import("/vega_home_static/vega-screensaver.js?v=v203c1")
       .then(({ installVegaScreensaver }) => {
         if (this.isConnected&&this.isLockAllowed()) {
           this._screensaver = installVegaScreensaver(this);
           this._screensaver?.setIdleMs?.((this._v41?.lockSeconds?.() ?? 60)*1000);
-          if (this._surface?.hasModal()||this._musicPage?.isOpen()||(this.tab === 1 && this.cameraConfig()))
+          if (this._surface?.hasPopup()||this._musicPage?.isOpen()||this._v41?.isResizing())
             this._screensaver?.suspend();
         }
         return this._screensaver;
@@ -360,7 +360,7 @@ class VegaHomePanel extends HTMLElement {
   loadPopup() {
     if(this._popup || this._popupLoading)return;
     this._popupLoading=true;
-    import("/vega_home_static/vega-popup.js?v=v202c1")
+    import("/vega_home_static/vega-popup.js?v=v203c1")
       .then(({ installVegaPopup }) => {
         if (this.isConnected) {
           this._popup = installVegaPopup(this);
@@ -374,7 +374,7 @@ class VegaHomePanel extends HTMLElement {
   loadMedia() {
     if(this._media||this._mediaLoading)return;
     this._mediaLoading=true;
-    import('/vega_home_static/vega-media.js?v=v202c1')
+    import('/vega_home_static/vega-media.js?v=v203c1')
       .then(({ installVegaMedia }) => {
         if (this.isConnected) {
           this._media = installVegaMedia(this);
@@ -456,7 +456,7 @@ class VegaHomePanel extends HTMLElement {
   loadMusicPage() {
     if(this._musicPage||this._musicPageLoading)return;
     this._musicPageLoading=true;
-    import('/vega_home_static/vega-music-page.js?v=v202c1')
+    import('/vega_home_static/vega-music-page.js?v=v203c1')
       .then(({installVegaMusicPage}) => {
         if(this.isConnected){this._musicPage=installVegaMusicPage(this);
           if(this._musicOpenQueued){this._musicOpenQueued=false;this._musicPage.open(...this._musicOrigin);}}
@@ -977,6 +977,7 @@ class VegaHomePanel extends HTMLElement {
   closeDeviceFilter() {
     const menu=this.shadowRoot.getElementById('device-filter-popover');
     if(menu)menu.hidden=true;
+    this._surface?.untrack('device-filter');
     this.shadowRoot.getElementById('device-filter-toggle')?.setAttribute('aria-expanded','false');
   }
 
@@ -1270,6 +1271,8 @@ class VegaHomePanel extends HTMLElement {
       `).join('');
     }
     menu.hidden=!open;
+    if(open)this._surface?.track('room-menu',()=>this.setRoomMenu(false,{restoreFocus:true}));
+    else this._surface?.untrack('room-menu');
     root.querySelector('.room-menu-scrim').hidden=!open;
     toggle.setAttribute('aria-expanded',String(open));
     if(open)menu.querySelector('[aria-current="true"]')?.focus();
@@ -1425,8 +1428,8 @@ class VegaHomePanel extends HTMLElement {
     this.cancelTabTransition();
     this.stopCamera();
     this._cameraExpandedID=null;
-    if (this.tab === 1 && this.cameraConfig()) this._screensaver?.suspend();
-    else if (!this._surface?.hasModal() && !this._popup?.isOpen() && !this._musicPage?.isOpen()) this._screensaver?.resume();
+    this._surface?.untrack('camera');
+    if (!this._surface?.hasPopup() && !this._popup?.isOpen() && !this._musicPage?.isOpen()) this._screensaver?.resume();
     const content = this.shadowRoot.getElementById('content');
     content.scrollTop=0;
     if (this.tab === 1) this.renderCamera(content);
@@ -1688,6 +1691,7 @@ class VegaHomePanel extends HTMLElement {
       shell.querySelector('[data-camera-modal-title]').textContent=this.deviceName(camera);
       shell.querySelector('[data-camera-modal-icon]').innerHTML=this.deviceIcon(camera);
       shell.classList.add('is-expanded');shell.querySelector('.vega-camera-popover')?.setAttribute('aria-hidden','false');
+      this._surface?.track('camera',()=>this.cameraCommand({dataset:{cameraCommand:'close'}}));
       this.updateCameraView();
       shell.querySelector('[data-camera-command="close"]')?.focus({preventScroll:true});return;
     }
@@ -1696,7 +1700,7 @@ class VegaHomePanel extends HTMLElement {
       shell.querySelector('.vega-camera-popover')?.setAttribute('aria-hidden','true');
       clearInterval(this._cameraLiveTimer);this._cameraLiveTimer=null;
       this.cameraImage?.removeAttribute('src');this.cameraImage=null;this.cameraKey=null;this.cameraMode=null;
-      const previous=this._cameraExpandedID;this._cameraExpandedID=null;
+      const previous=this._cameraExpandedID;this._cameraExpandedID=null;this._surface?.untrack('camera');
       [...shell.querySelectorAll('[data-camera-id]')].find(item=>item.dataset.cameraId===previous)?.focus({preventScroll:true});return;
     }
     if(button.dataset.cameraSwitch==='power'){
@@ -1958,7 +1962,7 @@ class VegaHomePanel extends HTMLElement {
         "confirm"
       );
 
-    this._surface?.open('confirm',18);
+    this._surface?.open('confirm',18,{dismiss:()=>this.closeConfirm()});
     clearTimeout(this._v45ConfirmTimer);
     for(const raf of this._confirmOpenRAF)cancelAnimationFrame(raf);
     this._confirmOpenRAF=[];
@@ -2020,7 +2024,8 @@ class VegaHomePanel extends HTMLElement {
         if(filterButton?.contains(event.target)){
           event.preventDefault();this.renderDeviceFilter();
           const open=filterMenu.hidden;this.closeDeviceFilter();filterMenu.hidden=!open;
-          filterButton.setAttribute('aria-expanded',String(open));return;
+          filterButton.setAttribute('aria-expanded',String(open));
+          if(open)this._surface?.track('device-filter',()=>this.closeDeviceFilter());return;
         }
         const filterChoice=event.target.closest?.('[data-vega-filter-kind]');
         if(filterChoice&&filterMenu?.contains(filterChoice)){

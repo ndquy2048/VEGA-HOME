@@ -356,8 +356,8 @@ class BrowserPopupTests(unittest.TestCase):
                     self.load_editor_module(page,'vega-v41.js',"""
 const noop=()=>{};
 const installVegaWallpaper=()=>({apply:noop,sync:noop,destroy:noop});
-const installVegaNavigation=()=>({state:()=>({deviceReady:true}),onHass:noop,destroy:noop});
-const installVegaSystemMedia=()=>({onHass:noop,onLanguageChange:noop,destroy:noop});
+const installVegaNavigation=()=>({state:()=>({deviceReady:true}),refresh:async()=>{},onHass:noop,destroy:noop});
+const installVegaSystemMedia=()=>({open:noop,close:noop,onHass:noop,onLanguageChange:noop,destroy:noop});
 ""","""
 const root=vegaFixture.root, panel=vegaFixture.panel;
 root.querySelector('.app').innerHTML='<div class="head-actions"></div><div id="content" style="width:350px;height:650px"></div>';
@@ -370,6 +370,15 @@ Object.assign(panel,{room:-1,rooms,_sharedConfig:{rooms},_configRevision:'r1',_h
  saveSharedConfiguration:async draft=>({devices:draft,revision:'r2'}),applyConfiguration(result){this._sharedConfig=result;this.rooms=result.rooms;},showError:msg=>{throw new Error(msg);}});
 panel._v41=installVegaAppearance(panel);panel._v41.render(root.getElementById('content'));
 """)
+                    page.clock.install()
+                    page.evaluate('''()=>{const root=vegaFixture.root;root.querySelector('[data-device="2"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:50,clientY:50}));}''')
+                    self.assertTrue(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
+                    self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasModal()'))
+                    page.clock.fast_forward(59_000)
+                    self.assertFalse(page.evaluate('vegaFixture.root.querySelector(".vega-home-context").hidden'))
+                    page.clock.fast_forward(1200)
+                    self.assertTrue(page.evaluate('vegaFixture.root.querySelector(".vega-home-context").hidden'))
+                    self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
                     page.evaluate('''()=>{const root=vegaFixture.root;root.querySelector('[data-device="2"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:50,clientY:50}));root.querySelector('[data-home-context-action="remove"]').click();}''')
                     self.assertFalse(page.evaluate('Boolean(window.unexpectedEditor)'))
                     self.assertEqual(page.evaluate('vegaFixture.root.querySelectorAll("[data-room-item-remove]").length'),4)
@@ -379,6 +388,13 @@ panel._v41=installVegaAppearance(panel);panel._v41.render(root.getElementById('c
                     self.assertEqual(page.evaluate('vegaFixture.root.querySelector(\'[data-room-item-id="light.color"]\').dataset.device'),'2')
                     page.evaluate('vegaFixture.root.querySelector(".tile-edit-done").click()')
                     self.assertEqual(page.evaluate('vegaFixture.root.querySelectorAll("[data-room-item-remove]").length'),0)
+                    page.evaluate('vegaFixture.panel._v41.open()')
+                    self.assertTrue(page.evaluate('vegaFixture.panel._surface.activeNames().includes("settings")'))
+                    page.clock.fast_forward(59_000)
+                    self.assertTrue(page.evaluate('vegaFixture.panel._surface.activeNames().includes("settings")'))
+                    page.clock.fast_forward(1200)
+                    page.clock.fast_forward(300)
+                    self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
                     self.assertFalse(errors,errors)
                 finally:ctx.close()
 
@@ -402,12 +418,136 @@ panel._hass.user={is_admin:true,id:'u'};panel._v41.close=()=>{};panel._configura
                     self.assertTrue(page.evaluate('vegaFixture.panel._configuration.isOpen()'))
                     page.clock.fast_forward(20_000)
                     page.evaluate('''()=>{const input=vegaFixture.root.querySelector('[data-config-name]');input.value='Draft';input.dispatchEvent(new Event('input',{bubbles:true}));}''')
-                    page.clock.fast_forward(29_000)
+                    page.clock.fast_forward(59_000)
                     self.assertTrue(page.evaluate('vegaFixture.panel._configuration.isOpen()'))
                     page.clock.fast_forward(1001)
                     self.assertFalse(page.evaluate('vegaFixture.panel._configuration.isOpen()'))
                     self.assertFalse(page.evaluate('Boolean(window.unexpectedSave)'))
                     self.assertEqual(page.evaluate('vegaFixture.panel._sharedConfig.rooms[0].devices[0].name'),'Original')
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_unified_device_idle(self):
+        for engine in self.engines:
+            for kind in ('light','color','switch','climate'):
+                with self.subTest(engine=engine,kind=kind):
+                    ctx,page,errors=self.fixture(engine)
+                    try:
+                        page.clock.install()
+                        page.evaluate('(kind)=>vegaFixture.open(kind)',kind)
+                        page.clock.fast_forward(40_000)
+                        page.evaluate('vegaFixture.root.dispatchEvent(new KeyboardEvent("keydown",{key:"Shift",bubbles:true}))')
+                        page.clock.fast_forward(50_000)
+                        page.evaluate('vegaFixture.popup.onHass()')
+                        page.clock.fast_forward(9000)
+                        self.assertTrue(page.evaluate('vegaFixture.popup.isOpen()'))
+                        page.clock.fast_forward(1200)
+                        page.clock.fast_forward(300)
+                        self.assertFalse(page.evaluate('vegaFixture.popup.isOpen()'))
+                        self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
+                        self.assertFalse(errors,errors)
+                    finally:ctx.close()
+
+    def test_popup_stack_and_bg_timer(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    page.clock.install()
+                    page.evaluate("""()=>{const p=vegaFixture.panel;let timer;
+                      window.bg={starts:0,resumes:0,closed:[]};
+                      p._screensaver={suspend(){clearTimeout(timer);},resume(){clearTimeout(timer);bg.resumes++;timer=setTimeout(()=>bg.starts++,20000);}};
+                      p._screensaver.resume();}""")
+                    page.clock.fast_forward(10_000)
+                    page.evaluate('vegaFixture.open("light")')
+                    page.clock.fast_forward(25_000)
+                    self.assertEqual(page.evaluate('bg.starts'),0)
+                    page.evaluate("""()=>{const s=vegaFixture.panel._surface;s.open('confirm',18,{dismiss:()=>{bg.closed.push('confirm');s.close('confirm');}});}""")
+                    page.clock.fast_forward(30_000)
+                    page.evaluate('vegaFixture.panel._surface.close("confirm")')
+                    page.clock.fast_forward(29_000)
+                    self.assertTrue(page.evaluate('vegaFixture.popup.isOpen()'))
+                    self.assertEqual(page.evaluate('bg.starts'),0)
+                    self.assertEqual(page.evaluate('bg.resumes'),1)
+                    page.clock.fast_forward(1200)
+                    page.clock.fast_forward(300)
+                    self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
+                    self.assertEqual(page.evaluate('bg.resumes'),2)
+                    page.clock.fast_forward(19_000)
+                    self.assertEqual(page.evaluate('bg.starts'),0)
+                    page.clock.fast_forward(1200)
+                    self.assertEqual(page.evaluate('bg.starts'),1)
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_transient_menu_and_busy_save(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    page.clock.install()
+                    page.evaluate("""()=>{const s=vegaFixture.panel._surface;window.dismissed=[];window.saving=true;
+                      s.track('menu',()=>{dismissed.push('menu');s.untrack('menu');});
+                      s.open('editor',18,{canDismiss:()=>!saving,dismiss:()=>{dismissed.push('editor');s.close('editor');}});}""")
+                    page.clock.fast_forward(61_000)
+                    self.assertEqual(page.evaluate('dismissed'),['menu'])
+                    self.assertTrue(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
+                    page.evaluate('saving=false')
+                    page.clock.fast_forward(1100)
+                    page.clock.fast_forward(300)
+                    self.assertEqual(page.evaluate('dismissed'),['menu','editor'])
+                    self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_media_popup_idle(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    page.clock.install()
+                    self.load_editor_module(page,'vega-media.js','',"""
+const p=vegaFixture.panel;
+p._hass.states['media_player.test']={entity_id:'media_player.test',state:'playing',attributes:{media_title:'Track',media_duration:100,media_position:10,volume_level:0.5,supported_features:0}};
+Object.assign(p,{escape:String,mediaEntityID:d=>d.entity_id,mediaLimited:()=>false,deviceIconName:()=> 'mdi:speaker',mediaArtwork:()=>'',musicAvailable:()=>false});
+p._media=installVegaMedia(p);p._media.open({entity_id:'media_player.test'});
+""")
+                    page.clock.fast_forward(59_000)
+                    self.assertTrue(page.evaluate('!vegaFixture.root.querySelector(".am-overlay").hidden'))
+                    page.clock.fast_forward(1200)
+                    page.clock.fast_forward(300)
+                    self.assertFalse(page.evaluate('!vegaFixture.root.querySelector(".am-overlay").hidden'))
+                    self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_camera_and_room_dropdown_timeout(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    page.clock.install()
+                    self.load_editor_module(page,'vega-panel.js','',"""
+const p=vegaFixture.panel,root=vegaFixture.root, proto=VegaHomePanel.prototype;
+root.querySelector('.app').innerHTML='<button id="room-menu-toggle">Room</button><div id="room-menu" hidden></div><div class="room-menu-scrim" hidden></div><div class="vega-camera-shell"><button data-camera-id="camera.test"></button><div class="vega-camera-popover" aria-hidden="true"><span data-camera-modal-title></span><span data-camera-modal-icon></span><button data-camera-command="close">Close</button></div></div>';
+Object.assign(p,{compactRooms:true,room:0,rooms:[{name:'A'}],roomName:r=>r.name,escape:String,tab:1,
+ categoryEntries:()=>[{item:{entity_id:'camera.test'}}],cancelTabTransition(){},updateCameraView(){},
+ setRoomMenu:proto.setRoomMenu, cameraCommand:proto.cameraCommand});
+""")
+                    page.evaluate('vegaFixture.panel.setRoomMenu(true)')
+                    self.assertTrue(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
+                    page.clock.fast_forward(59_000)
+                    self.assertFalse(page.evaluate('vegaFixture.root.getElementById("room-menu").hidden'))
+                    page.clock.fast_forward(1200)
+                    self.assertTrue(page.evaluate('vegaFixture.root.getElementById("room-menu").hidden'))
+                    self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
+                    page.evaluate('vegaFixture.panel.cameraCommand({dataset:{cameraCommand:"expand",cameraId:"camera.test"}})')
+                    self.assertTrue(page.evaluate('vegaFixture.root.querySelector(".vega-camera-shell").classList.contains("is-expanded")'))
+                    page.clock.fast_forward(59_000)
+                    self.assertTrue(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
+                    page.clock.fast_forward(1200)
+                    self.assertFalse(page.evaluate('vegaFixture.root.querySelector(".vega-camera-shell").classList.contains("is-expanded")'))
+                    self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
                     self.assertFalse(errors,errors)
                 finally:ctx.close()
 

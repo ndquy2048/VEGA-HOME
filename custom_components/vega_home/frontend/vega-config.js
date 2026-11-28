@@ -1,6 +1,6 @@
-import {DEVICE_ICONS,DEVICE_TYPES,ICON_GROUPS,KIND_CHOICES,normalizeIcon,mdiIconMarkup,COLOR_PALETTE,PALETTE_KINDS,kindPalette,MDI_READY} from './vega-icons.js?v=v202c1';
-import {ROOM_ENTITY_DOMAINS,roomAreaEntities} from './vega-device-model.js?v=v202c1';
-import {vegaRequest} from './vega-request.js?v=v202c1';
+import {DEVICE_ICONS,DEVICE_TYPES,ICON_GROUPS,KIND_CHOICES,normalizeIcon,mdiIconMarkup,COLOR_PALETTE,PALETTE_KINDS,kindPalette,MDI_READY} from './vega-icons.js?v=v203c1';
+import {ROOM_ENTITY_DOMAINS,roomAreaEntities} from './vega-device-model.js?v=v203c1';
+import {vegaRequest} from './vega-request.js?v=v203c1';
 /* Draft-only editor: browse HA entities, then customize the selected tiles. */
 export function installVegaConfiguration(panel) {
   const root=panel.shadowRoot,esc=value=>panel.escape(value),t=(key,vars)=>panel.t(key,vars);
@@ -17,13 +17,6 @@ export function installVegaConfiguration(panel) {
   const shell=document.createElement('div');shell.className='vega-home-config';shell.hidden=true;root.append(shell);
   let draft=null,revision='',owner='',entryID='',selected=0,category='devices',deviceFilter='all',mode='rooms',returnMode='rooms',editIndex=-1,addedIDs=[],areas=[],registry=new Map(),devices=new Map(),registryReady=false,epoch=0,busy=false,disposed=false,focusBefore=null,activeResult=-1,resultIDs=[],chooser=null,deviceNameOpen=false,controller=null;
   let initialRooms=[],roomNameOpen=false,registryLoading=false;
-  const INACTIVITY_MS=60_000, DEVICE_INACTIVITY_MS=30_000;
-  let inactivityTimer=null;
-  function resetInactivity(){
-    if(shell.hidden||disposed||busy)return;
-    clearTimeout(inactivityTimer);
-    inactivityTimer=setTimeout(()=>{if(!shell.hidden&&!busy)close();},mode==='device'||(mode==='colors'&&returnMode==='device')?DEVICE_INACTIVITY_MS:INACTIVITY_MS);
-  }
   const states=()=>panel._hass?.states||{};
   const label=id=>states()[id]?.attributes?.friendly_name||id;
   const physicalName=id=>{const d=devices.get(registry.get(id)?.device_id);return d?.name_by_user||d?.name||'';};
@@ -433,7 +426,7 @@ export function installVegaConfiguration(panel) {
     else {renderSelected();shell.querySelector(`[data-config-item="${index}"] [data-config-icon-open]`)?.focus({preventScroll:true});}
   }
   function status(key,vars){const el=shell.querySelector('[data-config-status]');if(el){el.setAttribute('data-status-id',key);el.textContent=t(key,vars);}}
-  function close(){if(busy)return;clearTimeout(inactivityTimer);closeChooser();epoch++;controller?.abort();controller=null;shell.hidden=true;draft=null;initialRooms=[];panel._surface?.close('configuration');panel._surface?.restoreFocus(focusBefore);panel.refreshChangedConfiguration?.();}
+  function close(){if(busy)return;closeChooser();epoch++;controller?.abort();controller=null;shell.hidden=true;draft=null;initialRooms=[];panel._surface?.close('configuration');panel._surface?.restoreFocus(focusBefore);panel.refreshChangedConfiguration?.();}
   async function open(options={}){
     if(disposed||busy||!panel._hass?.user?.is_admin||!panel._sharedConfig)return;
     closeChooser();controller?.abort();controller=new AbortController();
@@ -451,7 +444,7 @@ export function installVegaConfiguration(panel) {
     if(mode==='device'&&editIndex<0)mode='add-device';
     if(mode==='add-device'&&!draft.rooms.length)mode='rooms';
     registryReady=false;registryLoading=true;areas=[];registry=new Map();devices=new Map();
-    const seq=++epoch;shell.hidden=false;panel._surface?.open('configuration',18);paint();resetInactivity();
+    const seq=++epoch;shell.hidden=false;panel._surface?.open('configuration',18,{dismiss:close,canDismiss:()=>!busy});paint();panel._surface?.armPopupIdle();
     const focus=mode==='add-device'?'[data-config-category][aria-pressed="true"]':mode==='device'?'[data-config-edit-name]':
       '[data-config-room][aria-pressed="true"],[data-config-add-room]';
     (shell.querySelector(focus)||shell.querySelector('[data-config-close]'))?.focus({preventScroll:true});
@@ -549,10 +542,10 @@ export function installVegaConfiguration(panel) {
     for(const room of draft.rooms){room.name=room.name.trim();for(const section of Object.keys(domains))for(const d of room[section]||[])d.name=d.name.trim()||label(d.entity_id);}
     const activeRoom=initialRooms[panel.room];
     const activeRoomName=draft.rooms.includes(activeRoom)?activeRoom.name:undefined;
-    busy=true;clearTimeout(inactivityTimer);const seq=epoch;status('vega.saving');const disabledBefore=new Map([...shell.querySelectorAll('button,input,select')].map(el=>[el,el.disabled]));disabledBefore.forEach((_,el)=>el.disabled=true);
+    busy=true;const seq=epoch;status('vega.saving');const disabledBefore=new Map([...shell.querySelectorAll('button,input,select')].map(el=>[el,el.disabled]));disabledBefore.forEach((_,el)=>el.disabled=true);
     try{const result=await panel.saveSharedConfiguration(draft,revision,{signal:controller.signal});if(disposed||seq!==epoch||panel._hass?.user?.id!==owner||panel._panelInfo?.config?.entry_id!==entryID)return;panel.applyConfiguration(result.devices,result.revision,{activeRoomName});busy=false;close();}
     catch(error){if(!disposed&&seq===epoch)status(error?.code==='conflict'?'vega.conflict':error?.code==='timeout'?'vega.saveTimeout':'vega.error');}
-    finally{if(!disposed&&seq===epoch){busy=false;disabledBefore.forEach((disabled,el)=>el.disabled=disabled);resetInactivity();}}
+    finally{if(!disposed&&seq===epoch){busy=false;disabledBefore.forEach((disabled,el)=>el.disabled=disabled);panel._surface?.armPopupIdle();}}
   }
   function addEntity(id){
     const room=draft?.rooms[selected];if(!room||!states()[id]||!domains[category].includes(id.split('.')[0]))return;
@@ -630,8 +623,8 @@ export function installVegaConfiguration(panel) {
       roomNameOpen=false;
       paint();focusRoom(selected);return;
     }
-    if(b.hasAttribute('data-config-colors')){returnMode=mode;mode='colors';paint();resetInactivity();return;}
-    if(b.hasAttribute('data-config-back-room')){mode=returnMode;paint();resetInactivity();return;}
+    if(b.hasAttribute('data-config-colors')){returnMode=mode;mode='colors';paint();panel._surface?.armPopupIdle();return;}
+    if(b.hasAttribute('data-config-back-room')){mode=returnMode;paint();panel._surface?.armPopupIdle();return;}
     if(b.hasAttribute('data-config-add-room')){
       if(mode!=='rooms'||draft.rooms.length>=100)return;
       const baseName=t('vega.newRoom');
@@ -690,7 +683,6 @@ export function installVegaConfiguration(panel) {
   }
   void MDI_READY.then(()=>{if(!disposed&&chooser?.type==='icon')renderChooserResults();});
   shell.addEventListener('click',clicked);shell.addEventListener('input',changed);shell.addEventListener('change',changed);
-  for(const type of ['pointerdown','keydown','input','change','wheel','touchstart'])shell.addEventListener(type,resetInactivity,{passive:true});
   root.addEventListener('keydown',keydown,{capture:true});
-  return {open,close,onLanguageChange(){if(!shell.hidden&&!busy){closeChooser();paint();}},isOpen:()=>!shell.hidden,onHass(){if(!shell.hidden&&(panel._hass?.user?.id!==owner||!panel._hass?.user?.is_admin||panel._panelInfo?.config?.entry_id!==entryID)){busy=false;close();}},destroy(){clearTimeout(inactivityTimer);disposed=true;busy=false;close();root.removeEventListener('keydown',keydown,{capture:true});shell.remove();}};
+  return {open,close,onLanguageChange(){if(!shell.hidden&&!busy){closeChooser();paint();}},isOpen:()=>!shell.hidden,onHass(){if(!shell.hidden&&(panel._hass?.user?.id!==owner||!panel._hass?.user?.is_admin||panel._panelInfo?.config?.entry_id!==entryID)){busy=false;close();}},destroy(){disposed=true;busy=false;close();root.removeEventListener('keydown',keydown,{capture:true});shell.remove();}};
 }

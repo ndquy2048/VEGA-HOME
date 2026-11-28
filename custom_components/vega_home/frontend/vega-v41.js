@@ -1,6 +1,6 @@
-import {installVegaWallpaper} from './vega-wallpaper.js?v=v202c1';
-import {installVegaNavigation} from './vega-navigation.js?v=v202c1';
-import {installVegaSystemMedia} from './vega-system-media.js?v=v202c1';
+import {installVegaWallpaper} from './vega-wallpaper.js?v=v203c1';
+import {installVegaNavigation} from './vega-navigation.js?v=v203c1';
+import {installVegaSystemMedia} from './vega-system-media.js?v=v203c1';
 /* VEGA HOME: responsive tiles and appearance/startup settings. */
 export function installVegaAppearance(panel) {
   const root=panel.shadowRoot;
@@ -168,7 +168,7 @@ export function installVegaAppearance(panel) {
   const homeContextMenu=document.createElement('div');homeContextMenu.className='vega-home-context';homeContextMenu.hidden=true;
   homeContextMenu.setAttribute('role','menu');root.append(homeContextMenu);
   function canEdit(){return !disposed&&(panel.room===-1||Boolean(panel.rooms[panel.room]))&&panel._hass?.user?.is_admin&&panel.rooms.length&&!panel._surface?.hasModal()&&!root.querySelector('.app')?.hidden;}
-  function dismissHomeContext(){homeContextMenu.hidden=true;homeContext=null;}
+  function dismissHomeContext(){homeContextMenu.hidden=true;homeContext=null;panel._surface?.untrack('home-context');}
   const roomTarget='#rooms [data-room],#room-menu [data-room-menu-option],#room-menu-toggle,.room-title';
   const roomIndex=element=>Number(element.dataset.roomMenuOption??element.dataset.room??panel.room);
   const itemCategory=()=>['devices','cameras','scenes','automations'][panel.tab]||'devices';
@@ -200,7 +200,7 @@ export function installVegaAppearance(panel) {
       ['rooms',panel.t('vega.editRoom')],['add-device',panel.t('vega.addEntity')]
     ]:[...(type==='device'?[['layout',panel.t('vega.layoutDevice')]]:[]),['edit',panel.t('vega.editDevice')],['remove',panel.t('vega.removeFromRoom')]];
     homeContextMenu.innerHTML=`<strong>${esc(isRoom?panel.roomName(item):panel.deviceName(item))}</strong>${actions.map(([action,label])=>`<button type="button" role="menuitem" data-home-context-action="${action}">${esc(label)}</button>`).join('')}`;
-    homeContextMenu.hidden=false;
+    homeContextMenu.hidden=false;panel._surface?.track('home-context',dismissHomeContext);
     const margin=10,bounds=homeContextMenu.getBoundingClientRect();
     homeContextMenu.style.left=`${Math.max(margin,Math.min(x,window.innerWidth-bounds.width-margin))}px`;
     homeContextMenu.style.top=`${Math.max(margin,Math.min(y,window.innerHeight-bounds.height-margin))}px`;
@@ -267,7 +267,7 @@ export function installVegaAppearance(panel) {
     content.querySelectorAll('[data-action-type],[data-camera-source],.vega-camera-launch').forEach(control=>control.inert=false);
     content.removeAttribute('aria-busy');
     if(restoreFocus&&previous?.isConnected)previous.focus({preventScroll:true});
-    if(!panel._surface?.hasModal()&&!panel._musicPage?.isOpen())panel._screensaver?.resume?.();
+    if(!panel._surface?.hasPopup()&&!panel._musicPage?.isOpen())panel._screensaver?.resume?.();
     if(!disposed)panel.refreshChangedConfiguration();
   }
   function selectResizeTile(card){
@@ -615,13 +615,6 @@ export function installVegaAppearance(panel) {
   const systemMedia=installVegaSystemMedia(panel,shell.querySelector('[data-vega-system-media]'));
   let systemOpened=false;
   let section='display',disposed=false,settingsCloseTimer=null,settingsOpenRAF=0,resizeRAF=0,focusBefore=null;
-  const INACTIVITY_MS=60_000;
-  let inactivityTimer=null;
-  function resetInactivity(){
-    if(shell.hidden||disposed)return;
-    clearTimeout(inactivityTimer);
-    inactivityTimer=setTimeout(()=>{if(!shell.hidden)close();},INACTIVITY_MS);
-  }
   function setSection(value){
     if(!['display','images','startup'].includes(value))return;
     section=value;
@@ -664,13 +657,13 @@ export function installVegaAppearance(panel) {
     shell.querySelector('[data-vega-lock-setting]').hidden=!panel.isLockSupported();shell.querySelector('[data-vega-show-home]').checked=settings.showHomeTab!==false;setSection(section);
   }
   function open(){
-    if(disposed)return;focusBefore=root.activeElement;panel._surface?.open('settings',18);clearTimeout(settingsCloseTimer);shell.hidden=false;shell.inert=false;
+    if(disposed)return;focusBefore=root.activeElement;panel._surface?.open('settings',18,{dismiss:close,canDismiss:()=>!systemMedia.isBusy?.()&&!navigation.state().busy});clearTimeout(settingsCloseTimer);shell.hidden=false;shell.inert=false;
     root.getElementById('theme-toggle')?.setAttribute('aria-expanded','true');
-    section='display';systemOpened=false;systemMedia.close();wallpaper.sync({reset:true});sync();resetInactivity();void navigation.refresh();shell.classList.remove('is-visible');void shell.offsetWidth;
+    section='display';systemOpened=false;systemMedia.close();wallpaper.sync({reset:true});sync();void navigation.refresh();shell.classList.remove('is-visible');void shell.offsetWidth;
     cancelAnimationFrame(settingsOpenRAF);settingsOpenRAF=requestAnimationFrame(()=>{if(!disposed&&!shell.hidden){shell.classList.add('is-visible');shell.querySelector('[data-appearance-tab="display"]').focus();}});
   }
   function close(){
-    clearTimeout(inactivityTimer);
+    
     if(shell.hidden)return;cancelAnimationFrame(settingsOpenRAF);shell.inert=true;shell.classList.remove('is-visible');clearTimeout(settingsCloseTimer);panel._surface?.close('settings');
     root.getElementById('theme-toggle')?.setAttribute('aria-expanded','false');
     systemMedia.close();systemOpened=false;settingsCloseTimer=setTimeout(()=>{if(!shell.classList.contains('is-visible'))shell.hidden=true;},matchMedia('(prefers-reduced-motion: reduce)').matches?0:235);
@@ -755,7 +748,6 @@ export function installVegaAppearance(panel) {
   }
   const overlayClick=e=>{if(e.target===shell)close();};
   root.addEventListener('click',clicked,{capture:true});root.addEventListener('click',overlayClick,{capture:true});shell.addEventListener('change',changed);
-  for(const type of ['pointerdown','keydown','input','change','wheel','touchstart'])shell.addEventListener(type,resetInactivity,{passive:true});
   root.addEventListener('keydown',settingsKeydown,{capture:true});
   const onResize=()=>{finishDrag(false);clearTileMotions();if(disposed||resizeRAF)return;resizeRAF=requestAnimationFrame(()=>{resizeRAF=0;if(!disposed)layoutGrid();});};
   const contentObserver=typeof ResizeObserver==='function'?new ResizeObserver(onResize):null;contentObserver?.observe(content);window.addEventListener('resize',onResize);applyWallpaper();sync();onResize();
@@ -763,7 +755,7 @@ export function installVegaAppearance(panel) {
       settings.idle=[0,20,40,60].includes(seconds)?seconds:60;
       save();panel._screensaver?.setIdleMs?.(settings.idle*1000);
       panel._syncLockLayout?.();},
-    destroy(){clearTimeout(inactivityTimer);disposed=true;wallpaper.destroy();systemMedia.destroy();navigation.destroy();endTileResize();homeContextMenu.remove();done.remove();panel._surface?.close('settings');clearTimeout(settingsCloseTimer);cancelAnimationFrame(settingsOpenRAF);cancelAnimationFrame(resizeRAF);cancelRoomPress();contentObserver?.disconnect();
+    destroy(){disposed=true;wallpaper.destroy();systemMedia.destroy();navigation.destroy();endTileResize();homeContextMenu.remove();done.remove();panel._surface?.close('settings');clearTimeout(settingsCloseTimer);cancelAnimationFrame(settingsOpenRAF);cancelAnimationFrame(resizeRAF);cancelRoomPress();contentObserver?.disconnect();
       root.removeEventListener('pointerdown',pointerDown,{capture:true});root.removeEventListener('pointermove',pointerMove,{capture:true});root.removeEventListener('pointerup',pointerEnd,{capture:true});root.removeEventListener('pointercancel',pointerEnd,{capture:true});root.removeEventListener('lostpointercapture',lostCapture,{capture:true});root.removeEventListener('contextmenu',contextMenu,{capture:true});root.removeEventListener('keydown',resizeKey,{capture:true});window.removeEventListener('blur',clearPress);root.removeEventListener('click',clicked,{capture:true});root.removeEventListener('click',overlayClick,{capture:true});root.removeEventListener('keydown',settingsKeydown,{capture:true});shell.removeEventListener('change',changed);window.removeEventListener('resize',onResize);shell.remove();}
   };
 }

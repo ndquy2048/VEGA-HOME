@@ -117,7 +117,7 @@ export function installVegaSystemMedia(panel, mount){
     }
   };
   mount.addEventListener('click',clicked);mount.addEventListener('input',typed);
-  return {open,close,closePicker,pickerOpen:()=>Boolean(picker),onHass(){if(!editing)return;
+  return {open,close,closePicker,isBusy:()=>busy,pickerOpen:()=>Boolean(picker),onHass(){if(!editing)return;
     if(panel._hass?.user?.id!==owner||!panel._hass?.user?.is_admin){close();return;}
     if(!dirty&&revision!==panel._configRevision)open();
     else if(dirty&&revision!==panel._configRevision){warning='vega.conflict';const status=mount.querySelector('[data-system-status]');if(status)status.textContent=text(warning);}

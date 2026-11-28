@@ -1,5 +1,12 @@
 # VEGA HOME releases
 
+## 2.0.3 — Unified popup inactivity
+
+- Close all VEGA popups and context menus after 60 seconds without user interaction.
+- Suspend the automatic lock timer while any popup is open; restart it after the final popup closes.
+- Keep unsaved editor drafts uncommitted and allow an ongoing save to finish.
+- Preserve existing popup visuals and device controls.
+
 ## 2.0.2 — iOS light popup and device editing
 
 - Use a direct dashboard blur for iOS dimmer popups instead of live backdrop sampling.
