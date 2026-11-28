@@ -1,6 +1,6 @@
-import {DEVICE_ICONS,DEVICE_TYPES,ICON_GROUPS,KIND_CHOICES,normalizeIcon,mdiIconMarkup,COLOR_PALETTE,PALETTE_KINDS,kindPalette,MDI_READY} from './vega-icons.js?v=v201c1';
-import {ROOM_ENTITY_DOMAINS,roomAreaEntities} from './vega-device-model.js?v=v201c1';
-import {vegaRequest} from './vega-request.js?v=v201c1';
+import {DEVICE_ICONS,DEVICE_TYPES,ICON_GROUPS,KIND_CHOICES,normalizeIcon,mdiIconMarkup,COLOR_PALETTE,PALETTE_KINDS,kindPalette,MDI_READY} from './vega-icons.js?v=v202c1';
+import {ROOM_ENTITY_DOMAINS,roomAreaEntities} from './vega-device-model.js?v=v202c1';
+import {vegaRequest} from './vega-request.js?v=v202c1';
 /* Draft-only editor: browse HA entities, then customize the selected tiles. */
 export function installVegaConfiguration(panel) {
   const root=panel.shadowRoot,esc=value=>panel.escape(value),t=(key,vars)=>panel.t(key,vars);
@@ -17,12 +17,12 @@ export function installVegaConfiguration(panel) {
   const shell=document.createElement('div');shell.className='vega-home-config';shell.hidden=true;root.append(shell);
   let draft=null,revision='',owner='',entryID='',selected=0,category='devices',deviceFilter='all',mode='rooms',returnMode='rooms',editIndex=-1,addedIDs=[],areas=[],registry=new Map(),devices=new Map(),registryReady=false,epoch=0,busy=false,disposed=false,focusBefore=null,activeResult=-1,resultIDs=[],chooser=null,deviceNameOpen=false,controller=null;
   let initialRooms=[],roomNameOpen=false,registryLoading=false;
-  const INACTIVITY_MS=60_000;
+  const INACTIVITY_MS=60_000, DEVICE_INACTIVITY_MS=30_000;
   let inactivityTimer=null;
   function resetInactivity(){
     if(shell.hidden||disposed||busy)return;
     clearTimeout(inactivityTimer);
-    inactivityTimer=setTimeout(()=>{if(!shell.hidden&&!busy)close();},INACTIVITY_MS);
+    inactivityTimer=setTimeout(()=>{if(!shell.hidden&&!busy)close();},mode==='device'||(mode==='colors'&&returnMode==='device')?DEVICE_INACTIVITY_MS:INACTIVITY_MS);
   }
   const states=()=>panel._hass?.states||{};
   const label=id=>states()[id]?.attributes?.friendly_name||id;
@@ -630,8 +630,8 @@ export function installVegaConfiguration(panel) {
       roomNameOpen=false;
       paint();focusRoom(selected);return;
     }
-    if(b.hasAttribute('data-config-colors')){returnMode=mode;mode='colors';paint();return;}
-    if(b.hasAttribute('data-config-back-room')){mode=returnMode;paint();return;}
+    if(b.hasAttribute('data-config-colors')){returnMode=mode;mode='colors';paint();resetInactivity();return;}
+    if(b.hasAttribute('data-config-back-room')){mode=returnMode;paint();resetInactivity();return;}
     if(b.hasAttribute('data-config-add-room')){
       if(mode!=='rooms'||draft.rooms.length>=100)return;
       const baseName=t('vega.newRoom');

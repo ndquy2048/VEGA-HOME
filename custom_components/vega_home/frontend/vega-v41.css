@@ -11,6 +11,13 @@
   opacity:0;transition:opacity 215ms cubic-bezier(.4,0,.2,1);
   will-change:opacity;isolation:isolate;
 }
+/* iOS dimmers: one direct filter over the dashboard, no backdrop sampling.
+   Keep the tint stationary and remove nested glass filters while obscured. */
+:host .app[data-modal-filter]{filter:blur(var(--vega-dashboard-blur,18px));}
+:host .app[data-modal-filter] *{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;}
+:host .vega-modal-backdrop[data-mode="dashboard"]{
+  -webkit-backdrop-filter:none;backdrop-filter:none;will-change:auto;
+}
 /* One stationary shared blur surface for all modal types. */
 :host .vega-modal-backdrop.is-visible{opacity:1}
 :host .am-overlay,

@@ -1,5 +1,11 @@
 # VEGA HOME releases
 
+## 2.0.2 — iOS light popup and device editing
+
+- Use a direct dashboard blur for iOS dimmer popups instead of live backdrop sampling.
+- Enable quick removal of devices from Home using their owning room.
+- Close idle device editors after 30 seconds without saving drafts.
+
 ## 2.0.1 — Popup compositing stability
 
 - Restore the shared blurred background for dimmable-light popups on iPhone/iPad.

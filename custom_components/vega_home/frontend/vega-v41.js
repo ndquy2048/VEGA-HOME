@@ -1,6 +1,6 @@
-import {installVegaWallpaper} from './vega-wallpaper.js?v=v201c1';
-import {installVegaNavigation} from './vega-navigation.js?v=v201c1';
-import {installVegaSystemMedia} from './vega-system-media.js?v=v201c1';
+import {installVegaWallpaper} from './vega-wallpaper.js?v=v202c1';
+import {installVegaNavigation} from './vega-navigation.js?v=v202c1';
+import {installVegaSystemMedia} from './vega-system-media.js?v=v202c1';
 /* VEGA HOME: responsive tiles and appearance/startup settings. */
 export function installVegaAppearance(panel) {
   const root=panel.shadowRoot;
@@ -185,7 +185,7 @@ export function installVegaAppearance(panel) {
     return entry?{item:entry.device||entry.item,roomIndex:entry.roomIndex,index,category}:null;
   };
   const cardItem=card=>card?.dataset.roomItemId?
-    panel.categoryEntries(itemCategory()).find(entry=>entry.item?.entity_id===card.dataset.roomItemId)?.item||null:
+    panel.rooms[Number(card.dataset.roomItemRoom)]?.[itemCategory()]?.find(item=>item.entity_id===card.dataset.roomItemId)||null:
     cardEntry(card)?.item||null;
   function openHomeContext(type,index,x,y){
     if(!canEdit()||(editMode==='remove'&&type!=='room'))return;
@@ -220,9 +220,8 @@ export function installVegaAppearance(panel) {
          (entry.device||entry.item)?.entity_id!==itemID)return;
       const card=homeCards().find(card=>cardIndex(card)===index);
       if(action==='layout'){endTileResize();selectResizeTile(card);return;}
-      // From Home use the same draft editor (Remove + Save) to avoid deleting
-      // an entity from another room through a flattened index.
-      if(action==='remove'&&panel.room>=0){startRemove(card);return;}
+      // Home device cards carry their owning room as well as their entity ID.
+      if(action==='remove'&&(panel.room>=0||category==='devices')){startRemove(card);return;}
       if(action==='edit'||action==='remove'){
         endTileResize();
         panel.openConfiguration({mode:'device',roomIndex,category,itemID});
@@ -258,7 +257,7 @@ export function installVegaAppearance(panel) {
     for(const card of homeCards()){
       card.classList.remove('is-resize-target');
       const resize=card.querySelector('.vega-tile-resize');if(resize){resize.hidden=true;resize.removeAttribute('data-room-item-remove');const device=cardItem(card);if(device){resize.innerHTML=resizeIcon(isHalfSize(device));resize.setAttribute('aria-label',resizeLabel(device));}}
-      card.removeAttribute('data-room-item-id');
+      card.removeAttribute('data-room-item-id');card.removeAttribute('data-room-item-room');
       const toggle=card.querySelector('.vega-icon-toggle');if(toggle)toggle.inert=false;
     }
     content.querySelectorAll('[data-room-item-remove]:not(.vega-tile-resize)').forEach(button=>button.remove());
@@ -300,18 +299,20 @@ export function installVegaAppearance(panel) {
       container=document.createElement('div');
       container.className='action-grid vega-remove-camera-list';
       container.innerHTML=(panel.rooms[panel.room]?.cameras||[]).map(camera=>`
-        <div class="action-card vega-camera-remove-card" data-room-item-id="${esc(camera.entity_id)}">
+        <div class="action-card vega-camera-remove-card" data-room-item-id="${esc(camera.entity_id)}" data-room-item-room="${panel.room}">
           <div class="action-title"><span class="action-icon">${panel.deviceIcon(camera)}</span>
             <strong>${esc(panel.deviceName(camera))}</strong></div>
         </div>`).join('');
       content.append(container);
     }
-    container?.classList.remove('is-resizing');container?.classList.add('is-removing');
+    for(const grid of content.querySelectorAll('.v41-grid,.action-grid')){grid.classList.remove('is-resizing');grid.classList.add('is-removing');}
     content.querySelectorAll('[data-room-item-remove]:not(.vega-tile-resize)').forEach(button=>button.remove());
     content.querySelectorAll('[data-action-type],[data-camera-source]').forEach(control=>control.inert=true);
     for(const item of homeCards()){
       const device=cardItem(item);if(!device)continue;
-      item.setAttribute('data-room-item-id',device.entity_id);
+      const owner=item.hasAttribute('data-room-item-room')?Number(item.dataset.roomItemRoom):cardEntry(item)?.roomIndex;
+      if(!Number.isInteger(owner)||!panel.rooms[owner])continue;
+      item.setAttribute('data-room-item-id',device.entity_id);item.setAttribute('data-room-item-room',String(owner));
       item.classList.remove('is-resize-target');
       let button=item.querySelector('.vega-tile-resize');
       if(!button){button=document.createElement('button');button.type='button';button.className='vega-room-item-remove';item.append(button);}
@@ -322,18 +323,21 @@ export function installVegaAppearance(panel) {
     }
     (card.querySelector('[data-room-item-remove]')||container?.querySelector('[data-room-item-remove]'))?.focus({preventScroll:true});
   }
-  async function removeItem(id){
+  async function removeItem(button){
     if(removeBusy||editMode!=='remove'||!canEdit())return;
-    const roomName=panel.rooms[panel.room]?.name,category=itemCategory(),session=removalSession;
-    const card=homeCards().find(card=>card.dataset.roomItemId===id);
-    const draft=structuredClone(panel._sharedConfig),room=draft.rooms.find(room=>room.name===roomName);
+    const card=button.closest('[data-room-item-id][data-room-item-room]');
+    if(!card||!homeCards().includes(card))return;
+    const id=card.dataset.roomItemId,owner=Number(card.dataset.roomItemRoom),viewRoom=panel.room;
+    const roomName=panel.rooms[owner]?.name,category=itemCategory(),session=removalSession;
+    const draft=structuredClone(panel._sharedConfig),room=draft.rooms[owner];
+    if(!room||room.name!==roomName||(viewRoom>=0&&viewRoom!==owner))return;
     const index=room?.[category]?.findIndex(item=>item.entity_id===id)??-1;if(index<0)return;
     room[category].splice(index,1);removeBusy=true;content.setAttribute('aria-busy','true');
     content.querySelectorAll('[data-room-item-remove]').forEach(button=>button.disabled=true);
     try{
       const result=await panel.saveSharedConfiguration(draft,panel._configRevision);
       if(disposed)return;
-      const editing=editMode==='remove'&&session===removalSession&&panel.rooms[panel.room]?.name===roomName&&itemCategory()===category;
+      const editing=editMode==='remove'&&session===removalSession&&panel.room===viewRoom&&panel.rooms[owner]?.name===roomName&&itemCategory()===category;
       // While editing, commit the acknowledged data and remove only its card.
       panel.applyConfiguration(result.devices,result.revision,{render:!editing});
       if(editing){
@@ -341,9 +345,12 @@ export function installVegaAppearance(panel) {
         card?.remove();
         const cards=homeCards();
         if(category!=='cameras'){
-          const indices=new Map(panel.rooms[panel.room][category].map((item,index)=>[item.entity_id,index]));
+          const entries=category==='devices'?panel.deviceEntries():panel.categoryEntries(category);
+          const indices=new Map(entries.map((entry,index)=>[JSON.stringify([entry.roomIndex,(entry.device||entry.item).entity_id]),index]));
           for(const remaining of cards){
-            const index=String(indices.get(remaining.dataset.roomItemId));
+            const next=indices.get(JSON.stringify([Number(remaining.dataset.roomItemRoom),remaining.dataset.roomItemId]));
+            if(next===undefined)continue;
+            const index=String(next);
             if(category==='devices'){
               remaining.setAttribute('data-device',index);
               remaining.querySelector('[data-device-toggle]')?.setAttribute('data-device-toggle',index);
@@ -354,6 +361,7 @@ export function installVegaAppearance(panel) {
             }
           }
         }
+        if(viewRoom===-1)for(const section of content.querySelectorAll('.vega-home-room-section'))if(!section.querySelector('[data-room-item-id]'))section.remove();
         resizeTarget=cards[0]||content;
         if(!cards.length){
           const hint=document.createElement('div');
@@ -697,7 +705,7 @@ export function installVegaAppearance(panel) {
     if(b===done){event.preventDefault();event.stopImmediatePropagation();if(editMode==='remove')finishRemoval();else{endTileResize({restoreFocus:true});panel.updateHomeStates();}return;}
     if(editMode==='remove'&&content.contains(event.target)){
       event.preventDefault();event.stopImmediatePropagation();
-      const button=event.target.closest?.('[data-room-item-remove]');if(button)void removeItem(button.dataset.roomItemRemove);
+      const button=event.target.closest?.('[data-room-item-remove]');if(button)void removeItem(button);
       return;
     }
     if(resizeTarget){if(card){event.preventDefault();event.stopImmediatePropagation();if(b?.hasAttribute('data-device-resize'))changeTileSize(card);else selectResizeTile(card);return;}endTileResize();}

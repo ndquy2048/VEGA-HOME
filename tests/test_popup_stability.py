@@ -51,10 +51,11 @@ class BrowserPopupTests(unittest.TestCase):
         for b in cls.engines.values(): b.close()
         cls.pw.stop();cls.server.shutdown();cls.server.server_close()
 
-    def fixture(self, browser_name, viewport=(390,844), touch=False):
+    def fixture(self, browser_name, viewport=(390,844), touch=False, ios=False):
         b=self.engines[browser_name]
         context=b.new_context(viewport={'width':viewport[0], 'height':viewport[1]},
-                              has_touch=touch, is_mobile=touch)
+                              has_touch=touch, is_mobile=touch,
+                              **({"user_agent":"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"} if ios else {}))
         page=context.new_page()
         errors=[]
         page.on('pageerror',lambda err: errors.append(str(err)))
@@ -311,6 +312,104 @@ class BrowserPopupTests(unittest.TestCase):
                             self.assertLessEqual(rect['bottom'],viewport[1]+1)
                             self.assertFalse(errors,errors)
                         finally:ctx.close()
+
+    def test_ios_direct_dashboard_blur(self):
+        for engine in self.engines:
+            for light in ('light','color'):
+                with self.subTest(engine=engine, light=light):
+                    ctx,page,errors=self.fixture(engine,touch=True,ios=True)
+                    try:
+                        page.evaluate('(kind)=>vegaFixture.open(kind)',light)
+                        page.wait_for_timeout(300)
+                        state=lambda:page.evaluate('''()=>{const root=vegaFixture.root,app=root.querySelector('.app'),b=root.querySelector('.vega-modal-backdrop');return {mode:b.dataset.mode||'',blur:getComputedStyle(app).filter,backdrop:getComputedStyle(b).backdropFilter,nested:getComputedStyle(app.querySelector('.tiles > div')).backdropFilter}}''')
+                        first=state()
+                        self.assertEqual(first,{'mode':'dashboard','blur':'blur(18px)','backdrop':'none','nested':'none'})
+                        pixels=[]
+                        for v in (10,25,40,55,70,85,100):
+                            page.evaluate('v=>vegaFixture.drag(v)',v)
+                            page.wait_for_timeout(60)
+                            self.assertEqual(first,state())
+                            pixels.append(page.screenshot(clip={'x':0,'y':0,'width':70,'height':70}))
+                        self.assertTrue(all(p==pixels[0] for p in pixels))
+                        page.evaluate('vegaFixture.panel._surface.open("confirm",18)')
+                        self.assertEqual(first,state())
+                        page.evaluate('vegaFixture.panel._surface.close("confirm");vegaFixture.popup.close()')
+                        page.wait_for_timeout(300)
+                        self.assertEqual(state()['blur'],'none')
+                        page.evaluate('vegaFixture.open("switch")')
+                        page.wait_for_timeout(300)
+                        self.assertEqual(state()['backdrop'],'blur(18px)')
+                        self.assertFalse(errors,errors)
+                    finally:ctx.close()
+
+    def load_editor_module(self, page, name, stubs, body):
+        source=(FRONT/name).read_text()
+        source=re.sub(r'^import .*?;\s*$', '', source, flags=re.MULTILINE)
+        source=re.sub(r'\bexport\s+(?=(?:function|const|class|async))','',source)
+        page.evaluate('(src)=>(new Function(src))()',stubs+'\n'+source+'\n'+body)
+
+    def test_home_quick_remove_uses_room_and_entity(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    self.load_editor_module(page,'vega-v41.js',"""
+const noop=()=>{};
+const installVegaWallpaper=()=>({apply:noop,sync:noop,destroy:noop});
+const installVegaNavigation=()=>({state:()=>({deviceReady:true}),onHass:noop,destroy:noop});
+const installVegaSystemMedia=()=>({onHass:noop,onLanguageChange:noop,destroy:noop});
+""","""
+const root=vegaFixture.root, panel=vegaFixture.panel;
+root.querySelector('.app').innerHTML='<div class="head-actions"></div><div id="content" style="width:350px;height:650px"></div>';
+const item=entity_id=>({entity_id});
+const rooms=[{name:'A',devices:[item('light.dimmer'),item('switch.test')]},{name:'B',devices:[item('light.dimmer'),item('light.color')]}];
+Object.assign(panel,{room:-1,rooms,_sharedConfig:{rooms},_configRevision:'r1',_hass:{user:{is_admin:true}},
+ escape:String,roomName:r=>r.name,deviceEntries(){return this.rooms.flatMap((room,roomIndex)=>room.devices.map(device=>({device,roomIndex}))).map((v,index)=>({...v,index}));},
+ filterDevice:()=>true, syncRoomMenu:noop,cancelTabTransition:noop,refreshChangedConfiguration:noop,clearFanMotion:noop,
+ openConfiguration:()=>{window.unexpectedEditor=true;},languageOptions:()=>[],languagePreference:()=> 'auto',isLockAllowed:()=>true,isLockSupported:()=>true,
+ saveSharedConfiguration:async draft=>({devices:draft,revision:'r2'}),applyConfiguration(result){this._sharedConfig=result;this.rooms=result.rooms;},showError:msg=>{throw new Error(msg);}});
+panel._v41=installVegaAppearance(panel);panel._v41.render(root.getElementById('content'));
+""")
+                    page.evaluate('''()=>{const root=vegaFixture.root;root.querySelector('[data-device="2"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:50,clientY:50}));root.querySelector('[data-home-context-action="remove"]').click();}''')
+                    self.assertFalse(page.evaluate('Boolean(window.unexpectedEditor)'))
+                    self.assertEqual(page.evaluate('vegaFixture.root.querySelectorAll("[data-room-item-remove]").length'),4)
+                    page.evaluate('''()=>vegaFixture.root.querySelector('[data-room-item-room="1"][data-room-item-id="light.dimmer"] [data-room-item-remove]').click()''')
+                    page.wait_for_timeout(100)
+                    self.assertEqual(page.evaluate('vegaFixture.panel.rooms.map(r=>r.devices.map(d=>d.entity_id))'),[['light.dimmer','switch.test'],['light.color']])
+                    self.assertEqual(page.evaluate('vegaFixture.root.querySelector(\'[data-room-item-id="light.color"]\').dataset.device'),'2')
+                    page.evaluate('vegaFixture.root.querySelector(".tile-edit-done").click()')
+                    self.assertEqual(page.evaluate('vegaFixture.root.querySelectorAll("[data-room-item-remove]").length'),0)
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_device_editor_idle_does_not_save(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    page.clock.install()
+                    self.load_editor_module(page,'vega-config.js',"""
+const DEVICE_TYPES=[['switch','switch']], KIND_CHOICES={switch:['switch']};
+const ROOM_ENTITY_DOMAINS={devices:['switch'],cameras:['camera'],scenes:['scene'],automations:['automation']};
+const normalizeIcon=x=>x||'mdi:home-outline',mdiIconMarkup=()=>'',MDI_READY=Promise.resolve(),vegaRequest=async()=>[];
+""","""
+const panel=vegaFixture.panel;
+Object.assign(panel,{room:0,_sharedConfig:{rooms:[{name:'A',devices:[{entity_id:'switch.test',name:'Original'}]}]},_configRevision:'r1',_panelInfo:{config:{entry_id:'e'}},
+ escape:String,roomName:r=>r.name,deviceIconName:()=> 'mdi:power',deviceKind:()=> 'switch',refreshChangedConfiguration(){},saveSharedConfiguration(){window.unexpectedSave=true;}});
+panel._hass.user={is_admin:true,id:'u'};panel._v41.close=()=>{};panel._configuration=installVegaConfiguration(panel);
+""")
+                    page.evaluate('vegaFixture.panel._configuration.open({mode:"device",roomIndex:0,itemID:"switch.test"})')
+                    self.assertTrue(page.evaluate('vegaFixture.panel._configuration.isOpen()'))
+                    page.clock.fast_forward(20_000)
+                    page.evaluate('''()=>{const input=vegaFixture.root.querySelector('[data-config-name]');input.value='Draft';input.dispatchEvent(new Event('input',{bubbles:true}));}''')
+                    page.clock.fast_forward(29_000)
+                    self.assertTrue(page.evaluate('vegaFixture.panel._configuration.isOpen()'))
+                    page.clock.fast_forward(1001)
+                    self.assertFalse(page.evaluate('vegaFixture.panel._configuration.isOpen()'))
+                    self.assertFalse(page.evaluate('Boolean(window.unexpectedSave)'))
+                    self.assertEqual(page.evaluate('vegaFixture.panel._sharedConfig.rooms[0].devices[0].name'),'Original')
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
 
 if __name__=='__main__':
     unittest.main(verbosity=2)

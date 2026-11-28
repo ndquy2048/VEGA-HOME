@@ -1,5 +1,5 @@
 /* VEGA HOME: custom dialogs for lights, fans, climate and simple switches. */
-import {fanCapabilities} from './vega-device-model.js?v=v201c1';
+import {fanCapabilities} from './vega-device-model.js?v=v202c1';
 
 // Display labels are localized; service values remain the original HA values.
 const LIGHT_COLORS = [
@@ -60,7 +60,7 @@ export function installVegaPopup(panel) {
   const t = (key, vars) => panel.t(key, vars);
   const css = document.createElement('link');
   css.rel = 'stylesheet';
-  css.href = '/vega_home_static/vega-popup.css?v=v201c1';
+  css.href = '/vega_home_static/vega-popup.css?v=v202c1';
   root.append(css);
 
   const overlay = document.createElement('div');
@@ -953,8 +953,8 @@ export function installVegaPopup(panel) {
       if(current?.entity_id!==d.entity_id)panel.clearFanMotion(overlay);
       if (overlay.hidden) focusBefore = root.activeElement;
       clearTimeout(closeTimer);clearTimeout(optimisticTimer);optimistic.clear();queuedCommand=null;
-      // One stable blurred backdrop for every popup, including dimmers on iOS.
-      panel._surface?.open('device',18);
+      // On iOS light popups blur the dashboard itself, not a live backdrop sample.
+      panel._surface?.open('device',18,{dashboardBlur:type==='light'&&supportsDimming(panel._hass?.states?.[d.entity_id]?.attributes||{})});
       current = d; kind = type; binary=false;
       token++; busy=false; dragging=false;sliderDrag=null;sliderPreview=null; view='main';wheelActive=false;lastRendered=''; errorText='';
       title.textContent=panel.deviceName(d) || d.entity_id;
