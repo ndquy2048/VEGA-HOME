@@ -110,17 +110,31 @@ export function installVegaSurface(panel) {
   const homeLayers=()=>[...(app()?.children||[])].filter(n=>!n.matches('.vega-wallpaper-plane,.vega-wallpaper-cover'));
   function suspendHome(){
     const home=app();if(!home)return;
-    // Pause both CSS animations and WAAPI fan coast; do not cancel the
-    // device's state machine or pause any animation inside the active popup.
-    for(const node of homeLayers()){
+    // Pause only after the cover has finished hiding Home. Keep visible
+    // rotors moving throughout the outward morph, including the lifted card.
+    for(const node of [...homeLayers(),...[...leases.values()].map(l=>l.original)]){
       for(const a of node.getAnimations?.({subtree:true})||[]){if(a.playState==='running'){pausedHome.add(a);a.pause();}}
     }
     home.setAttribute('data-dashboard-suspended','');
+    for(const lease of leases.values())lease.original.setAttribute('data-morph-original-suspended','');
   }
   function resumeHome(){
-    const home=app();home?.removeAttribute('data-dashboard-obscured');home?.removeAttribute('data-dashboard-suspended');
+    const home=app();
+    // Resume while the opaque cover is still in place, before revealing Home.
+    home?.removeAttribute('data-dashboard-suspended');
+    for(const lease of leases.values())lease.original.removeAttribute('data-morph-original-suspended');
     for(const a of pausedHome)if(a.effect?.target?.isConnected&&a.playState==='paused')try{a.play();}catch(_){}
     pausedHome.clear();
+    home?.removeAttribute('data-dashboard-obscured');
+  }
+  // The cover and tint combine perceptually: a linear opacity versus shape
+  // progress hides/reveals the dashboard too early. Offsets below follow
+  // eased geometry progress, on the same timeline. Hold a fully opaque cover
+  // briefly at the start of a return to allow resumed rotors to advance.
+  function wallpaperFrames(from,to,opening){
+    const reveal=opening?[[0,0],[.1,.035],[.25,.15],[.5,.39],[.75,.68],[.9,.88],[1,1]]:
+      [[0,0],[.10,from>=.999?0:.035],[.25,.10],[.5,.32],[.75,.65],[.9,.86],[1,1]];
+    return reveal.map(([offset,p])=>({offset,opacity:from+(to-from)*p}));
   }
   function clearDashboardBlur(){
     const cover=wallpaperCover();if(cover)cover.style.opacity='0';
@@ -304,7 +318,6 @@ export function installVegaSurface(panel) {
     }
     backdrop.classList.toggle('is-visible',opening||keepBackdrop);
     if(profile.wallpaper&&cover&&home){
-      suspendHome();
       // Reveal Home beneath an opaque cover before closing. Its opacity and
       // glass rules never change. Hide it only after the cover is fully opaque.
       // State updates deferred while a device was open must be prepared
@@ -314,11 +327,11 @@ export function installVegaSurface(panel) {
         try{panel.updateStates({underCover:true});home.getBoundingClientRect();}
         finally{home.removeAttribute('data-dashboard-preparing');}
       }
-      home.removeAttribute('data-dashboard-obscured');
+      if((!opening&&!keepBackdrop)||start.cover<.999)resumeHome();
       cover.style.opacity=String(endOpacity);
-      if(start.cover!==endOpacity)animate(cover,[{opacity:start.cover},{opacity:endOpacity}]);
+      if(start.cover!==endOpacity)animate(cover,wallpaperFrames(start.cover,endOpacity,opening||keepBackdrop));
     }
-    if(start.opacity!==endOpacity)animate(backdrop,[{opacity:start.opacity},{opacity:endOpacity}]);
+    if(start.opacity!==endOpacity)animate(backdrop,profile.wallpaper?wallpaperFrames(start.opacity,endOpacity,opening||keepBackdrop):[{opacity:start.opacity},{opacity:endOpacity}]);
     if(presentation){
       const {overlay,target,anchor}=presentation;group.overlay=overlay;
       if(opening)overlay.hidden=false;
@@ -367,7 +380,7 @@ export function installVegaSurface(panel) {
     const finish=()=>{
       if(disposed||serial!==epoch||motion!==group)return;
       motion=null;clearTimeout(group.watchdog);group.cleanup?.();
-      if((opening||keepBackdrop)&&profile?.wallpaper)home?.setAttribute('data-dashboard-obscured','');
+      if((opening||keepBackdrop)&&profile?.wallpaper){home?.setAttribute('data-dashboard-obscured','');suspendHome();}
       if(!opening&&!active.size){backdrop.hidden=true;clearDashboardBlur();profile=null;panel.updateHomeStates?.();syncIdle();
         const focus=typeof focusAfterClose==='function'?focusAfterClose():focusAfterClose;
         if(focus?.isConnected&&!app()?.inert)focus.focus({preventScroll:true});focusAfterClose=null;
@@ -403,7 +416,7 @@ export function installVegaSurface(panel) {
     if(active.size){
       if(presentation&&wasTop&&!instant){transition(false,{presentation,done,keepBackdrop:true,owner:id});syncInert();return;}
       if(presentation){
-        if(motion?.overlay===presentation.overlay){interrupt();++epoch;backdrop.classList.add('is-visible');if(profile?.wallpaper){wallpaperCover().style.opacity='1';app()?.setAttribute('data-dashboard-obscured','');}}
+        if(motion?.overlay===presentation.overlay){interrupt();++epoch;backdrop.classList.add('is-visible');if(profile?.wallpaper){wallpaperCover().style.opacity='1';app()?.setAttribute('data-dashboard-obscured','');suspendHome();}}
         release(leases.get(presentation.overlay));
         presentation.overlay.hidden=true;presentation.overlay.inert=true;
       }

@@ -1,5 +1,11 @@
 # VEGA HOME releases
 
+## 2.1.2 — Perceptual popup pacing and rotor handoff
+
+- Tune wallpaper and tint visibility against card geometry in both directions, retaining the stable fixed-radius wallpaper cover.
+- Keep dashboard and lifted-card animations running until the outward morph completes; resume them behind the opaque cover before Home is revealed.
+- Add rendered-pixel pacing and CSS/WAAPI rotor handoff regression tests. Preserve existing device controls, layout, idle timers and configuration.
+
 ## 2.1.1 — Stable wallpaper and card compositing
 
 - Render wallpaper blur on a persistent, fixed-radius cover and animate only its opacity, keeping dashboard glass materials stable throughout popup transitions.

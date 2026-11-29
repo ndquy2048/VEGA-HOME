@@ -36,7 +36,7 @@ STRICT_NATURAL_MOTION = os.getenv('VEGA_STRICT_NATURAL_MOTION') == '1'
 
 def natural_coverage(frames):
     # visibility is the historical normalized 0..18 scale, not the
-    # CSS filter radius in 2.1.1. Retain original sample classifier.
+    # CSS filter radius in 2.1.2. Retain original sample classifier.
     middle = [f for f in frames if .5 < f['visibility'] < 17.5]
     count = len({round(f['visibility'], 1) for f in middle})
     gap = max((b['ms'] - a['ms'] for a, b in zip(frames, frames[1:])), default=0)
@@ -587,6 +587,95 @@ window.labels=()=>{
                         reason=f'M01 natural-time observation INCONCLUSIVE on {engine}: missing {sorted(missing)} after {NATURAL_ATTEMPTS} attempts. Large RAF sample gaps; deterministic M01 interpolation remains mandatory. '+ ' | '.join(inconclusive)
                         if STRICT_NATURAL_MOTION:self.fail(reason)
                         self.skipTest(reason)
+                finally:ctx.close()
+
+    def test_wallpaper_visual_pacing_relative_to_card(self):
+        """Measure actual rendered pixels, not merely duration or CSS endpoints."""
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine,ios=True)
+                try:
+                    page.evaluate('''()=>{const r=vegaFixture.root;
+                        r.querySelector('.app').style.setProperty('--v41-wallpaper-image','repeating-linear-gradient(45deg,#112 0 8px,#dde 8px 16px)');
+                        window.pacingOrigin=r.querySelector('.v41-card');window.nativeRAF=requestAnimationFrame.bind(window);
+                        window.nativeTimeout=setTimeout.bind(window);window.nativeClear=clearTimeout.bind(window);
+                    }''')
+                    page.wait_for_timeout(180)
+                    def shot():
+                        return Image.open(io.BytesIO(page.screenshot(clip=dict(x=8,y=5,width=150,height=25),animations='allow'))).convert('RGB')
+                    def diff(a,b):return sum(ImageStat.Stat(ImageChops.difference(a,b)).mean)/3
+                    home=shot();page.clock.install();page.clock.pause_at(page.evaluate('Date.now()+1000'))
+                    def begin(opening):
+                        page.evaluate('''async opening=>{const native=Element.prototype.animate;window.handles=[];
+                            Element.prototype.animate=function(...args){const a=native.apply(this,args);handles.push(a);return a;};
+                            try{opening?vegaFixture.open('switch'):vegaFixture.popup.close();}finally{Element.prototype.animate=native;}
+                            handles.forEach(a=>a.pause());let timer;
+                            try{await Promise.race([Promise.all(handles.map(a=>a.ready)),new Promise((_,reject)=>{timer=nativeTimeout(()=>reject(Error('pause timeout')),3000);})]);}finally{nativeClear(timer);}
+                        }''',opening)
+                    def seek(f):
+                        data=page.evaluate('''async f=>{handles.forEach(a=>a.currentTime=a.effect.getTiming().duration*f);await new Promise(nativeRAF);
+                            const r=vegaFixture.root,c=r.querySelector('.vega-wallpaper-cover');return {cover:Number(getComputedStyle(c).opacity),progress:handles.find(a=>a.effect.target===pacingOrigin).effect.getComputedTiming().progress};}''',f)
+                        return data,shot()
+                    def finish():page.evaluate('handles.forEach(a=>a.finish())');self.settled(page)
+                    fractions=[0,.2,.3,.45,.6,.8,1]
+                    begin(True);op=[seek(f) for f in fractions];full=op[-1][1];finish()
+                    begin(False);cl=[seek(f) for f in fractions];finish()
+                    amplitude=diff(home,full);self.assertGreater(amplitude,10)
+                    for direction,vals in [('open',op),('close',cl)]:
+                        measured=[(d['progress'],d['cover'],diff(home,img)/amplitude) for d,img in vals]
+                        print(f'\n2.1.2 visual pacing {engine} {direction}: {measured}',flush=True)
+                        p,cover,pixels=measured[2]
+                        self.assertTrue(.45<p<.58,measured)
+                        if direction=='open':
+                            self.assertLess(cover,p-.07,measured)
+                            self.assertLess(pixels,p+.035,measured)
+                        else:
+                            self.assertGreater(cover,1-p+.12,measured)
+                            self.assertGreater(pixels,1-p+.10,measured)
+                            self.assertGreater(measured[4][1],.10,measured)
+                        self.assertAlmostEqual(measured[-1][2],1 if direction=='open' else 0,delta=.035)
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_fans_move_until_concealed_and_resume_before_reveal(self):
+        """CSS and WAAPI move during entry; hidden rest pauses; opaque return wakes them first."""
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine,ios=True)
+                try:
+                    page.evaluate('''()=>{const r=vegaFixture.root,cards=r.querySelectorAll('.tiles .v41-card');
+                        for(const card of [cards[0],cards[1]]){card.classList.add('on','device-type-fan');card.querySelector('.symbol').innerHTML='<span class="vega-fan-rotor"><span class="vega-device-glyph">Fan</span></span>';}
+                        window.sourceRotor=cards[0].querySelector('.vega-fan-rotor');window.otherRotor=cards[1].querySelector('.vega-fan-rotor');
+                        window.coast=cards[2].animate([{transform:'rotate(0deg)'},{transform:'rotate(360deg)'}],{duration:5000,iterations:Infinity});
+                        window.nativeRAF=requestAnimationFrame.bind(window);window.nativeTimeout=setTimeout.bind(window);window.nativeClear=clearTimeout.bind(window);
+                    }''')
+                    page.wait_for_timeout(100);page.clock.install();page.clock.pause_at(page.evaluate('Date.now()+1000'))
+                    def begin(opening):
+                        page.evaluate('''async opening=>{const native=Element.prototype.animate;window.handles=[];
+                            Element.prototype.animate=function(...args){const a=native.apply(this,args);handles.push(a);return a;};
+                            try{opening?vegaFixture.open('switch'):vegaFixture.popup.close();}finally{Element.prototype.animate=native;}
+                            handles.forEach(a=>a.pause());let timer;
+                            try{await Promise.race([Promise.all(handles.map(a=>a.ready)),new Promise((_,reject)=>{timer=nativeTimeout(()=>reject(Error('pause timeout')),3000);})]);}finally{nativeClear(timer);}
+                        }''',opening)
+                    def seek(f):page.evaluate('async f=>{handles.forEach(a=>a.currentTime=a.effect.getTiming().duration*f);await new Promise(nativeRAF);}',f)
+                    def read():return page.evaluate('''()=>{const r=vegaFixture.root,app=r.querySelector('.app');return {cover:Number(getComputedStyle(r.querySelector('.vega-wallpaper-cover')).opacity),hidden:app.hasAttribute('data-dashboard-obscured'),suspended:app.hasAttribute('data-dashboard-suspended'),source:getComputedStyle(sourceRotor).animationPlayState,other:getComputedStyle(otherRotor).animationPlayState,sourceAngle:getComputedStyle(sourceRotor).transform,otherAngle:getComputedStyle(otherRotor).transform,coast:coast.playState,time:coast.currentTime};}''')
+                    def finish():page.evaluate('handles.forEach(a=>a.finish())');self.settled(page)
+                    begin(True);seek(.3);a=read();page.wait_for_timeout(110);b=read()
+                    self.assertFalse(a['suspended'] or a['hidden'],a)
+                    self.assertEqual((a['source'],a['other'],a['coast']),('running','running','running'),a)
+                    self.assertGreater(b['time'],a['time']+10,(a,b));self.assertNotEqual(a['otherAngle'],b['otherAngle'])
+                    seek(.95);self.assertFalse(read()['suspended']);finish();page.wait_for_timeout(80);a=read()
+                    self.assertTrue(a['suspended'] and a['hidden'],a)
+                    self.assertEqual((a['source'],a['other'],a['coast']),('paused','paused','paused'),a)
+                    page.wait_for_timeout(100);b=read();self.assertAlmostEqual(a['time'],b['time'],delta=1)
+                    begin(False);seek(.04);a=read();self.assertAlmostEqual(a['cover'],1,delta=.001)
+                    self.assertFalse(a['suspended'] or a['hidden'],a)
+                    self.assertEqual((a['source'],a['other'],a['coast']),('running','running','running'),a)
+                    page.wait_for_timeout(110);b=read();self.assertAlmostEqual(b['cover'],1,delta=.001)
+                    self.assertGreater(b['time'],a['time']+10,(a,b));self.assertNotEqual(a['otherAngle'],b['otherAngle'])
+                    seek(.3);self.assertLess(read()['cover'],1);finish();a=read()
+                    self.assertEqual((a['cover'],a['source'],a['other'],a['coast']),(0,'running','running','running'),a)
+                    self.assertFalse(a['suspended'] or a['hidden']);self.assertFalse(errors,errors)
                 finally:ctx.close()
 
     def test_wallpaper_cover_edge_handoff_pixels(self):

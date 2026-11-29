@@ -1,5 +1,5 @@
 /* VEGA HOME: custom dialogs for lights, fans, climate and simple switches. */
-import {fanCapabilities} from './vega-device-model.js?v=v211c1';
+import {fanCapabilities} from './vega-device-model.js?v=v212c1';
 
 // Display labels are localized; service values remain the original HA values.
 const LIGHT_COLORS = [
@@ -58,7 +58,7 @@ export function installVegaPopup(panel) {
   if (panel._popup) return panel._popup;
   const root = panel.shadowRoot;
   const t = (key, vars) => panel.t(key, vars);
-  const cssName='vega-popup.css',cssURL='/vega_home_static/vega-popup.css?v=v211c1';
+  const cssName='vega-popup.css',cssURL='/vega_home_static/vega-popup.css?v=v212c1';
   panel._surface?.registerStylesheet(cssName,cssURL);
   let pendingOpen=0,waitingOpen=false;
 

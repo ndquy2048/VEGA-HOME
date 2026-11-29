@@ -34,7 +34,7 @@
 :host .v41-grid .card.vega-morph-handoff,
 :host .app[data-dashboard-preparing] .v41-grid .card.v41-card{transition:none!important;}
 :host .vega-morph-original{position:absolute;left:0;top:0;box-sizing:border-box;display:flex;overflow:hidden;pointer-events:none;}
-:host .vega-morph-original *{animation-play-state:paused!important;}
+:host .vega-morph-original[data-morph-original-suspended] *{animation-play-state:paused!important;}
 /* One stationary shared blur surface for all modal types. */
 :host .vega-modal-backdrop.is-visible{opacity:1}
 :host .am-overlay,
