@@ -1,5 +1,5 @@
 /* VEGA HOME: custom dialogs for lights, fans, climate and simple switches. */
-import {fanCapabilities} from './vega-device-model.js?v=v204c1';
+import {fanCapabilities} from './vega-device-model.js?v=v210c1';
 
 // Display labels are localized; service values remain the original HA values.
 const LIGHT_COLORS = [
@@ -58,7 +58,7 @@ export function installVegaPopup(panel) {
   if (panel._popup) return panel._popup;
   const root = panel.shadowRoot;
   const t = (key, vars) => panel.t(key, vars);
-  const cssName='vega-popup.css',cssURL='/vega_home_static/vega-popup.css?v=v204c1';
+  const cssName='vega-popup.css',cssURL='/vega_home_static/vega-popup.css?v=v210c1';
   panel._surface?.registerStylesheet(cssName,cssURL);
   let pendingOpen=0,waitingOpen=false;
 
@@ -538,8 +538,8 @@ export function installVegaPopup(panel) {
       if (!next.hasAttribute(attr.name)) existing.removeAttribute(attr.name);
     }
     for (const attr of next.attributes) {
-      if (existing.getAttribute(attr.name) !== attr.value)
-        existing.setAttribute(attr.name, attr.value);
+      const value=attr.name==='class'&&existing.classList.contains('vega-morph-target')?`${attr.value} vega-morph-target`:attr.value;
+      if (existing.getAttribute(attr.name) !== value)existing.setAttribute(attr.name,value);
     }
     let left = existing.firstChild;
     for (const fresh of [...next.childNodes]) {
@@ -618,6 +618,7 @@ export function installVegaPopup(panel) {
     if(moveFocus)focusDialog();
     body.scrollTop = isColor ? 0 : top;
     applyRangeFence();
+    panel._surface?.refreshPresentation(overlay,paintedTarget());
   }
 
   function paintedTarget(){return dialog.dataset.layout==='binary'?body.querySelector('.ap-binary-toggle'):dialog.dataset.layout==='brightness-only'?body.querySelector('.ap-brightness-shell'):dialog;}
@@ -634,8 +635,8 @@ export function installVegaPopup(panel) {
     if(!sourceIdentity)return sourceAnchor?.isConnected?sourceAnchor:null;
     const entry=sourceEntry();if(!entry)return null;
     const room=panel.rooms?.[entry.roomIndex];
-    const nodes=[...root.querySelectorAll('.v41-card[data-device]')];
-    return nodes.find(n=>n.dataset.vegaEntity===sourceIdentity.entity&&n.dataset.vegaRoom===room?.name)||null;
+    const nodes=[...root.querySelectorAll('.app .v41-card[data-device]')];
+    return nodes.find(n=>n.dataset.vegaEntity===sourceIdentity.entity&&n.dataset.vegaRoom===room?.name)||(panel._surface?.anchorSlot(sourceAnchor)?.isConnected?sourceAnchor:null);
   }
   function cancelBrightness(){
     const drag=sliderDrag;if(drag?.kind!=='brightness')return;
@@ -997,9 +998,8 @@ export function installVegaPopup(panel) {
       title.textContent=panel.deviceName(d) || d.entity_id;
       overlay.hidden=false;overlay.classList.add('ap-visible');overlay.inert=true;
       body.scrollTop=0;panel.rememberDeviceState?.(current.entity_id);render(true);
-      const attrs=panel._hass?.states?.[d.entity_id]?.attributes||{};
       const serial=token;
-      panel._surface?.open('device',18,{dashboardBlur:type==='light'&&(supportsDimming(attrs)||!colorModes(attrs).length),dismiss:()=>close(),presentation:{overlay,target:paintedTarget(),anchor:sourceAnchor},done:()=>{if(serial===token&&current&&!overlay.hidden)focusDialog();}});
+      panel._surface?.open('device',18,{dismiss:()=>close(),presentation:{overlay,target:paintedTarget(),anchor:sourceAnchor},done:()=>{if(serial===token&&current&&!overlay.hidden)focusDialog();}});
       return true;
     },
     onHass() {if(current&&(ownerUser!==panel._hass?.user?.id||ownerEntry!==panel._panelInfo?.config?.entry_id)){close(true);return;}render();if(!picker.hidden&&picker.classList.contains('is-visible'))paintPicker();},

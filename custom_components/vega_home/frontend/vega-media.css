@@ -108,3 +108,9 @@
 .am-notice.is-pending .am-spinner {display:block;animation:am-spin 800ms linear infinite;}
 @keyframes am-spin {to {transform:rotate(360deg);}}
 @media(prefers-reduced-motion:reduce) {.am-notice.is-pending .am-spinner {animation:none;}}
+
+/* The lifted original card owns the painted shell; native controls retain layout and input. */
+:host .am-overlay .am-dialog.vega-morph-target{
+  background:transparent!important;box-shadow:none!important;border-color:transparent!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}

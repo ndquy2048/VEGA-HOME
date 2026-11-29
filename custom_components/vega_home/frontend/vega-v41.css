@@ -11,16 +11,27 @@
   opacity:0;
   will-change:opacity;isolation:isolate;
 }
-/* iOS dimmers: one direct filter over the dashboard, no backdrop sampling.
-   Keep the tint stationary and remove nested glass filters while obscured. */
-:host .app[data-modal-filter]{filter:blur(var(--vega-dashboard-blur,18px));}
-
-:host .app[data-modal-material="flat"]{--vega-home-glass-override:none;}
-:host .vega-modal-backdrop[data-mode="dashboard"]{
+/* Wallpaper-only mode: dashboard content fades and is then not painted.
+   The wallpaper is the only filtered plane, never a live sample of cards. */
+:host .vega-modal-backdrop[data-mode="wallpaper"]{
   -webkit-backdrop-filter:none;backdrop-filter:none;will-change:auto;
 }
-:host .vega-transition-face{position:fixed;z-index:201;box-sizing:border-box;pointer-events:none;overflow:hidden;}
-:host .vega-transition-glyph{position:absolute;display:block;pointer-events:none;mask-size:contain;mask-repeat:no-repeat;mask-position:center;-webkit-mask-size:contain;-webkit-mask-repeat:no-repeat;-webkit-mask-position:center;}
+:host .app[data-dashboard-suspended] > :not(.vega-wallpaper-plane),
+:host .app[data-dashboard-suspended] > :not(.vega-wallpaper-plane) *{
+  animation-play-state:paused!important;
+}
+:host .app[data-dashboard-obscured] > :not(.vega-wallpaper-plane){visibility:hidden!important;opacity:0!important;}
+:host .vega-morph-destination{visibility:hidden!important;}
+:host .vega-morph-stage{position:fixed;inset:0;pointer-events:none;}
+:host .vega-morph-stage .vega-morph-card{
+  position:fixed!important;display:block!important;box-sizing:border-box!important;
+  min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;
+  margin:0!important;padding:0!important;overflow:hidden!important;pointer-events:none!important;
+  transform:none!important;transition:none!important;animation:none!important;
+  background-image:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}
+:host .vega-morph-original{position:absolute;left:0;top:0;box-sizing:border-box;display:flex;overflow:hidden;pointer-events:none;}
+:host .vega-morph-original *{animation-play-state:paused!important;}
 /* One stationary shared blur surface for all modal types. */
 :host .vega-modal-backdrop.is-visible{opacity:1}
 :host .am-overlay,
@@ -196,7 +207,7 @@
   gap:7px!important;overflow:visible!important;
   align-content:start!important;justify-content:stretch!important;touch-action:pan-y;
 }
-:host .v41-grid .card.v41-card{
+:host .v41-grid .card.v41-card:where(:not(.vega-morph-card)){
   box-sizing:border-box!important;width:100%!important;height:auto!important;
   min-width:0!important;min-height:0!important;aspect-ratio:auto!important;grid-row:span 2;
   position:relative!important;overflow:hidden!important;
@@ -211,12 +222,12 @@
   -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
   transition:background-color 180ms ease;
 }
-:host .v41-grid .card.v41-card.on{
+:host .v41-grid .card.v41-card.on:where(:not(.vega-morph-card)){
   background:linear-gradient(155deg,rgba(255,255,255,.985),rgba(250,249,251,.955))!important;
   box-shadow:none!important;
   color:#08090a!important;
 }
-:host .v41-grid .card.v41-card.unavailable{
+:host .v41-grid .card.v41-card.unavailable:where(:not(.vega-morph-card)){
   opacity:1!important;filter:none!important;
   background:linear-gradient(145deg,rgba(108,83,52,.71),rgba(84,64,38,.72))!important;
   color:#fff!important;

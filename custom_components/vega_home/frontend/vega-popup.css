@@ -379,3 +379,9 @@
 :host .ap-v41-picker,
 :host .ap-v41-picker-card{transition-duration:0ms!important;}
 }
+
+/* The lifted original card owns the painted shell; native controls retain layout and input. */
+:host .ap-overlay :is(.ap-dialog,.ap-binary-toggle,.ap-brightness-shell).vega-morph-target{
+  background:transparent!important;box-shadow:none!important;border-color:transparent!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}

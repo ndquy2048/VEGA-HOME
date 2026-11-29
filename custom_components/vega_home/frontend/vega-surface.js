@@ -82,15 +82,39 @@ export function installVegaSurface(panel) {
     return Promise.all(records.map(r=>r.ready?true:r.promise)).then(values=>values.every(Boolean));
   }
   function releaseStylesheet(name){const record=sheets.get(name);record?.cancel?.();sheets.delete(name);findSheet(name)?.remove();}
-  const ios=/iPhone|iPad|iPod/i.test(navigator.userAgent)||
-    (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
   const reduce=()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   let epoch=0, disposed=false, focusAfterClose=null, profile=null, motion=null;
   const app=()=>root.querySelector('.app');
+  // The wallpaper is a real, independently filtered plane. No filtered card,
+  // rotating fan, text, or camera is a descendant of this plane.
+  function wallpaper(){
+    const home=app();if(!home)return null;
+    let plane=home.querySelector(':scope > .vega-wallpaper-plane');
+    if(!plane){plane=document.createElement('div');plane.className='vega-wallpaper-plane';plane.setAttribute('aria-hidden','true');home.prepend(plane);}
+    return plane;
+  }
+  wallpaper();
+  const pausedHome=new Set(),homeOpacity=new Map();
+  const homeLayers=()=>[...(app()?.children||[])].filter(n=>!n.classList.contains('vega-wallpaper-plane'));
+  function suspendHome(){
+    const home=app();if(!home)return;
+    // Pause both CSS animations and WAAPI fan coast; do not cancel the
+    // device's state machine or pause any animation inside the active popup.
+    for(const node of homeLayers()){
+      if(!homeOpacity.has(node))homeOpacity.set(node,getComputedStyle(node).opacity);
+      for(const a of node.getAnimations?.({subtree:true})||[]){if(a.playState==='running'){pausedHome.add(a);a.pause();}}
+    }
+    home.setAttribute('data-dashboard-suspended','');
+  }
+  function resumeHome(){
+    const home=app();home?.removeAttribute('data-dashboard-obscured');home?.removeAttribute('data-dashboard-suspended');
+    for(const a of pausedHome)if(a.effect?.target?.isConnected&&a.playState==='paused')try{a.play();}catch(_){}
+    pausedHome.clear();homeOpacity.clear();
+  }
   function clearDashboardBlur(){
-    const home=app();
-    if(home){home.removeAttribute('data-modal-filter');home.removeAttribute('data-modal-material');home.style.removeProperty('--vega-dashboard-blur');}
-    backdrop.removeAttribute('data-mode');
+    wallpaper()?.style.removeProperty('filter');
+    app()?.removeAttribute('data-dashboard-obscured');
+    backdrop.removeAttribute('data-mode');resumeHome();
   }
   function syncInert(){
     const home=app(),lock=panel._screensaver?.surfaceState?.();
@@ -105,18 +129,14 @@ export function installVegaSurface(panel) {
     }else if(!panel._musicPage?.isOpen?.()&&!panel._v41?.isResizing?.())panel._screensaver?.resume?.();
     if(updateInert)syncInert();
   }
-  function glyphOf(node){
-    const glyph=node?.querySelector?.('.vega-device-glyph');if(!glyph)return null;
-    const r=glyph.getBoundingClientRect(),css=getComputedStyle(glyph),mask=css.maskImage||css.webkitMaskImage;
-    if(!r.width||!r.height||!mask||mask==='none')return null;
-    const rotor=glyph.closest('.vega-fan-rotor');
-    return {x:r.x+r.width/2,y:r.y+r.height/2,size:Math.min(r.width,r.height),mask,color:css.backgroundColor,rotation:rotor?getComputedStyle(rotor).transform:'none'};
-  }
   function snapshot(node){
     if(!node?.isConnected)return null;
     const r=node.getBoundingClientRect(),s=getComputedStyle(node);
     if(!r.width||!r.height)return null;
-    return {left:r.left,top:r.top,width:r.width,height:r.height,borderRadius:s.borderRadius,backgroundColor:s.backgroundColor,border:s.border,boxShadow:s.boxShadow,glyph:glyphOf(node)};
+    // Device on-cards use a near-white gradient. Use its leading color for
+    // the continuously interpolated surface, not a discrete image animation.
+    const bg=s.backgroundImage==='none'?s.backgroundColor:(s.backgroundImage.match(/rgba?\([^)]*\)/)?.[0]||s.backgroundColor);
+    return {left:r.left,top:r.top,width:r.width,height:r.height,borderRadius:s.borderRadius,backgroundColor:bg,border:s.border,boxShadow:s.boxShadow};
   }
   const shapeStyle=({left,top,width,height,borderRadius,backgroundColor,boxShadow,border})=>({left:`${left}px`,top:`${top}px`,width:`${width}px`,height:`${height}px`,borderRadius,backgroundColor,boxShadow,border});
   function visible(node){
@@ -125,92 +145,189 @@ export function installVegaSurface(panel) {
     for(let p=node.parentElement;p;p=p.parentElement){const s=getComputedStyle(p);if(/auto|scroll|hidden|clip/.test(s.overflow+s.overflowX+s.overflowY)){const b=p.getBoundingClientRect();if(r.left<b.left-1||r.top<b.top-1||r.right>b.right+1||r.bottom>b.bottom+1)return false;}}
     return true;
   }
+  // A lease keeps the ORIGINAL card node alive as the popup's painted shell.
+  // Only a layout placeholder remains in Home. The real popup controls retain
+  // their DOM/listeners and are painted over the shell, not a cloned dialog.
+  const leases=new Map();
+  function lift(overlay,node,target){
+    if(!node?.matches('.v41-card')||!app()?.contains(node)||!visible(node)||!target)return null;
+    const from=snapshot(node),to=snapshot(target);if(!from||!to)return null;
+    const css=getComputedStyle(node),slot=document.createElement('div'),stage=document.createElement('div'),original=document.createElement('div');
+    slot.className='vega-morph-slot';slot.setAttribute('aria-hidden','true');
+    Object.assign(slot.style,{gridRow:css.gridRow,gridColumn:css.gridColumn,minWidth:'0',minHeight:'0',alignSelf:css.alignSelf,justifySelf:css.justifySelf});
+    stage.className='vega-morph-stage v41-grid';stage.setAttribute('aria-hidden','true');stage.inert=true;
+    stage.style.zIndex=String((Number(getComputedStyle(overlay).zIndex)||200)-1);
+    for(const key of ['tile','row','pad','icon','glyph','title','status','temp'])stage.style.setProperty('--vega-'+key,css.getPropertyValue('--vega-'+key));
+    const lease={node,slot,stage,original,overlay,target:null,from,to,style:node.getAttribute('style'),inert:node.inert,aria:node.getAttribute('aria-hidden'),observer:null};
+    original.className='vega-morph-original';
+    Object.assign(original.style,{width:`${from.width}px`,height:`${from.height}px`,padding:css.padding,flexDirection:css.flexDirection,alignItems:css.alignItems,justifyContent:css.justifyContent,gap:css.gap,color:css.color});
+    node.before(slot);stage.append(node);root.append(stage);
+    while(node.firstChild)original.append(node.firstChild);node.append(original);
+    node.classList.add('vega-morph-card');node.inert=true;node.setAttribute('aria-hidden','true');
+    Object.assign(node.style,shapeStyle(from));leases.set(overlay,lease);
+    bindTarget(lease,target,to);
+    return lease;
+  }
+  function bindTarget(lease,target,measured=null){
+    if(!target?.isConnected)return false;
+    if(lease.target===target&&target.classList.contains('vega-morph-target')){
+      if(measured)lease.to=measured;
+      return true;
+    }
+    lease.target?.classList.remove('vega-morph-target');lease.observer?.disconnect();
+    const painted=measured||snapshot(target);if(!painted)return false;
+    lease.to=painted;lease.target=target;target.classList.add('vega-morph-target');
+    if(typeof ResizeObserver==='function'){
+      lease.observer=new ResizeObserver(()=>{if(!motion&&leases.get(lease.overlay)===lease)refreshPresentation(lease.overlay,lease.target,true);});
+      lease.observer.observe(target);
+    }
+    return true;
+  }
+  function refreshPresentation(overlay,target,geometryChanged=false){
+    const lease=leases.get(overlay);if(!lease||!target?.isConnected)return;
+    if(motion){lease.pendingTarget=target;return;} // Apply a topology change only at handoff.
+    if(!geometryChanged&&lease.target===target&&target.classList.contains('vega-morph-target'))return;
+    if(!bindTarget(lease,target))return;
+    const r=target.getBoundingClientRect();if(!r.width||!r.height)return;
+    const css=getComputedStyle(target);
+    const next={...lease.to,left:r.left,top:r.top,width:r.width,height:r.height,borderRadius:css.borderRadius};
+    const styles=shapeStyle(next);for(const [key,value] of Object.entries(styles))if(lease.node.style[key]!==value)lease.node.style[key]=value;
+    lease.to=next;
+  }
+  function release(lease){
+    if(!lease||leases.get(lease.overlay)!==lease)return;
+    leases.delete(lease.overlay);lease.observer?.disconnect();lease.target?.classList.remove('vega-morph-target');lease.returnTile?.classList.remove('vega-morph-destination');
+    const {node,slot,stage,original}=lease;
+    while(original.firstChild)node.insertBefore(original.firstChild,original);original.remove();
+    node.classList.remove('vega-morph-card');node.inert=lease.inert;
+    if(lease.aria===null)node.removeAttribute('aria-hidden');else node.setAttribute('aria-hidden',lease.aria);
+    if(lease.style===null)node.removeAttribute('style');else node.setAttribute('style',lease.style);
+    // A route/config rerender may remove the slot. Never insert a stale card
+    // into a different room or replace an unrelated card at the same index.
+    if(slot.isConnected&&app()?.contains(slot))slot.replaceWith(node);else node.remove();
+    stage.remove();
+  }
+  function returnNode(lease,anchor){
+    if(anchor===lease.node&&lease.slot.isConnected&&visible(lease.slot)){
+      const r=lease.slot.getBoundingClientRect();return {...lease.from,left:r.left,top:r.top,width:r.width,height:r.height};
+    }
+    if(anchor!==lease.node&&visible(anchor)){const painted=snapshot(anchor);if(painted){lease.returnTile=anchor;anchor.classList.add('vega-morph-destination');}return painted;}
+    return null;
+  }
   // Read current composited values BEFORE cancelling the previous group.
-  function interrupt(){
-    const old=motion, home=app();
-    const start={opacity:backdrop.hidden?0:Number(getComputedStyle(backdrop).opacity),radius:profile?.direct&&home?Number(getComputedStyle(home).filter.match(/blur\(([-.\d]+)px\)/)?.[1]||0):0,shape:snapshot(old?.shape),overlay:old?.overlay,overlayOpacity:old?.overlay?Number(getComputedStyle(old.overlay).opacity):null};
-    if(old){motion=null;clearTimeout(old.watchdog);for(const a of old.animations)a.cancel();old.shape?.remove();old.cleanup?.();}
+  function interrupt(nextOverlay=null){
+    const old=motion,plane=wallpaper();
+    const start={opacity:backdrop.hidden?0:Number(getComputedStyle(backdrop).opacity),radius:plane?Number(getComputedStyle(plane).filter.match(/blur\(([-.\d]+)px\)/)?.[1]||0):0,
+      layers:new Map(homeLayers().map(n=>[n,Number(getComputedStyle(n).opacity)])),overlay:old?.overlay,overlayOpacity:old?.overlay?Number(getComputedStyle(old.overlay).opacity):null,
+      node:old?.lease?.node,shape:snapshot(old?.lease?.node),originalOpacity:old?.lease?Number(getComputedStyle(old.lease.original).opacity):null};
+    if(old){motion=null;clearTimeout(old.watchdog);for(const a of old.animations)a.cancel();if(old.overlay!==nextOverlay)old.cleanup?.(true);}
     return start;
   }
   function setProfile(p){
     profile=p;backdrop.style.setProperty('--vega-modal-blur',`${p.blur}px`);
-    if(p.direct&&app()){app().setAttribute('data-modal-filter','');backdrop.dataset.mode='dashboard';}
-    else clearDashboardBlur();
+    if(p.wallpaper)backdrop.dataset.mode='wallpaper';else backdrop.removeAttribute('data-mode');
+  }
+  // Keep the real controls INSIDE the traveling card. The control layout is
+  // never scaled; translate its center with the shell and clip any excess.
+  // In particular a brightness fill must not appear at the destination while
+  // the card is still traveling from the grid.
+  function controlFrame(face,final){
+    const dx=face.left+face.width/2-final.left-final.width/2;
+    const dy=face.top+face.height/2-final.top-final.height/2;
+    const x=Math.max(0,(final.width-face.width)/2),y=Math.max(0,(final.height-face.height)/2);
+    return {transform:`translate(${dx}px,${dy}px)`,clipPath:`inset(${y}px ${x}px round ${face.borderRadius})`};
   }
   function transition(opening,{presentation=null,instant=false,done=null,keepBackdrop=false,owner=null}={}){
-    const start=interrupt(),serial=++epoch;
-    const first=backdrop.hidden;
-    const item=[...active.values()].at(-1);
-    // During a modal handoff retain the already visible renderer, including tint.
-    if(opening&&item&&(!profile||first||(ios&&item.dashboardBlur&&!profile.direct))){const oldProfile=profile;if(oldProfile&&!oldProfile.direct)start.radius=start.opacity*oldProfile.blur;setProfile({blur:item.blur,direct:ios&&item.dashboardBlur});}
-    
+    const start=interrupt(presentation?.overlay),serial=++epoch;
+    const first=backdrop.hidden,item=[...active.values()].at(-1);
+    // Retain the visible background across child confirmations and handoffs.
+    if(opening&&item&&(!profile||first))setProfile({blur:item.blur,wallpaper:['device','media','confirm'].includes(owner)});
     if(!profile)return;
     backdrop.hidden=false;
-    const home=app(),endRadius=opening||keepBackdrop?profile.blur:0,endOpacity=opening||keepBackdrop?1:0;
+    const home=app(),plane=wallpaper(),endRadius=opening||keepBackdrop?profile.blur:0,endOpacity=opening||keepBackdrop?1:0;
     const duration=instant||reduce()?0:presentation?(keepBackdrop?180:opening?400:340):235;
     const easing='cubic-bezier(.25,.1,.25,1)';
-    const animations=[],group={animations,shape:null,cleanup:null,watchdog:0,owner,finish:null};motion=group;
+    const animations=[],group={animations,lease:null,cleanup:null,watchdog:0,owner,finish:null};motion=group;
     function animate(node,frames,options={}){
       if(!node||!duration)return;
       const a=node.animate(frames,{duration,easing,fill:'both',...options});animations.push(a);
     }
     backdrop.classList.toggle('is-visible',opening||keepBackdrop);
-    if(profile.direct&&home){
-      if(!opening&&!keepBackdrop)home.removeAttribute('data-modal-material');
-      home.style.setProperty('--vega-dashboard-blur',`${endRadius}px`);
-      if(start.radius!==endRadius)animate(home,[{filter:`blur(${start.radius}px)`},{filter:`blur(${endRadius}px)`}]);
+    if(profile.wallpaper&&plane&&home){
+      suspendHome();home.removeAttribute('data-dashboard-obscured');
+      plane.style.filter=`blur(${endRadius}px)`;
+      if(start.radius!==endRadius)animate(plane,[{filter:`blur(${start.radius}px)`},{filter:`blur(${endRadius}px)`}]);
+      // The same clock/easing drives the wallpaper, all dashboard content,
+      // and the original card. Keep only wallpaper visible once settled.
+      for(const node of homeLayers()){
+        const end=opening||keepBackdrop?0:Number(homeOpacity.get(node)??1);
+        const begin=start.layers.get(node)??(first?Number(homeOpacity.get(node)??1):0);
+        if(begin!==end)animate(node,[{opacity:begin},{opacity:end}]);
+        else if(end===0)animate(node,[{opacity:0},{opacity:0}]);
+      }
     }
     if(start.opacity!==endOpacity)animate(backdrop,[{opacity:start.opacity},{opacity:endOpacity}]);
     if(presentation){
       const {overlay,target,anchor}=presentation;group.overlay=overlay;
       if(opening)overlay.hidden=false;
-      const carried=start.overlay===overlay?start.shape:null;
-      const from=opening?(carried||(visible(anchor)?snapshot(anchor):null)):(carried||snapshot(target));
-      const to=opening?snapshot(target):(visible(anchor)?snapshot(anchor):null);
-      const shape=from&&to&&duration?document.createElement('div'):null;
-      if(shape){
-        shape.className='vega-transition-face';shape.setAttribute('aria-hidden','true');shape.style.zIndex=String((Number(getComputedStyle(overlay).zIndex)||200)+1);root.append(shape);group.shape=shape;
-        Object.assign(shape.style,shapeStyle(to));
-        // Retain the face until late in opening, instead of dissolving the
-        // source at the beginning of the journey. It has no interactive DOM.
-        animate(shape,[shapeStyle(from),shapeStyle(to)]);
-        animate(shape,opening?[{opacity:1},{opacity:1,offset:.55},{opacity:0}]:[{opacity:0},{opacity:1,offset:.30},{opacity:1}]);
-        if(from.glyph&&to.glyph&&from.glyph.mask===to.glyph.mask){
-          const g=document.createElement('span');g.className='vega-transition-glyph';g.setAttribute('aria-hidden','true');shape.append(g);
-          g.style.setProperty('mask-image',from.glyph.mask);g.style.setProperty('-webkit-mask-image',from.glyph.mask);
-          const glyphStyle=(value,face)=>({left:`${value.x-face.left}px`,top:`${value.y-face.top}px`,width:`${value.size}px`,height:`${value.size}px`,backgroundColor:value.color,transform:'translate(-50%,-50%)'});
-          Object.assign(g.style,glyphStyle(to.glyph,to));animate(g,[glyphStyle(from.glyph,from),glyphStyle(to.glyph,to)]);
+      let lease=leases.get(overlay);
+      if(opening&&lease&&anchor!==lease.node){release(lease);lease=null;}
+      if(opening&&!lease&&!instant)lease=lift(overlay,anchor,target);
+      if(lease){
+        if(opening){lease.returnTile?.classList.remove('vega-morph-destination');lease.returnTile=null;bindTarget(lease,target);}
+        group.lease=lease;
+        const from=start.node===lease.node&&start.shape?start.shape:opening?lease.from:snapshot(lease.node);
+        const to=opening?lease.to:returnNode(lease,anchor);
+        const previousOpacity=start.overlay===overlay?start.overlayOpacity:null;
+        if(from&&to){
+          Object.assign(lease.node.style,shapeStyle(to));animate(lease.node,[shapeStyle(from),shapeStyle(to)]);
+          const controls=lease.target,final=lease.to;
+          if(controls?.isConnected&&final)animate(controls,[controlFrame(from,final),controlFrame(to,final)]);
+          const contentStart=start.node===lease.node&&start.originalOpacity!==null?start.originalOpacity:opening?1:0;
+          const contentEnd=opening?0:1;
+          if(!opening)Object.assign(lease.original.style,{width:`${to.width}px`,height:`${to.height}px`});
+          lease.original.style.opacity=String(contentEnd);
+          animate(lease.original,opening?[{opacity:contentStart},{opacity:0,offset:.45},{opacity:0}]:[{opacity:contentStart},{opacity:0,offset:.45},{opacity:1}]);
+          // Overlay paint is suppressed on the actual target. Only the real
+          // controls/text reveal, while the original card remains opaque.
+          animate(overlay,opening?[{opacity:previousOpacity??0},{opacity:0,offset:.20},{opacity:1}]:[{opacity:previousOpacity??1},{opacity:0,offset:.55},{opacity:0}]);
+        }else{
+          // Origin disappeared or is clipped: don't fly to another tile.
+          animate(lease.node,[{opacity:1},{opacity:0}]);animate(overlay,[{opacity:previousOpacity??1},{opacity:0}]);
         }
+        group.cleanup=()=>{if(!opening){overlay.hidden=true;overlay.inert=true;release(lease);}else{overlay.inert=false;lease.original.style.opacity='0';}};
+      }else{
+        const previousOpacity=start.overlay===overlay?start.overlayOpacity:null;
+        animate(overlay,opening?[{opacity:previousOpacity??0},{opacity:1}]:[{opacity:previousOpacity??1},{opacity:0}]);
+        group.cleanup=()=>{if(!opening){overlay.hidden=true;overlay.inert=true;}else overlay.inert=false;};
       }
       overlay.inert=true;
-      const previousOpacity=start.overlay===overlay?start.overlayOpacity:null;
-      // No ancestor scale: the actual controls always use their natural layout.
-      // Crossfade the final surface into the traveling face only at handoff.
-      animate(overlay,opening?[{opacity:previousOpacity??0},{opacity:previousOpacity??0,offset:shape? .55:.15},{opacity:1}]:[{opacity:previousOpacity??1},{opacity:0,offset:shape? .30:.95},{opacity:0}]);
-      group.cleanup=()=>{if(!opening){overlay.hidden=true;overlay.inert=true;}else overlay.inert=false;};
     }
     const finish=()=>{
       if(disposed||serial!==epoch||motion!==group)return;
-      motion=null;clearTimeout(group.watchdog);
-      group.cleanup?.();group.shape?.remove();
-      if((opening||keepBackdrop)&&profile?.direct)home?.setAttribute('data-modal-material','flat');
+      motion=null;clearTimeout(group.watchdog);group.cleanup?.();
+      if((opening||keepBackdrop)&&profile?.wallpaper)home?.setAttribute('data-dashboard-obscured','');
       if(!opening&&!active.size){backdrop.hidden=true;clearDashboardBlur();profile=null;panel.updateHomeStates?.();syncIdle();
         const focus=typeof focusAfterClose==='function'?focusAfterClose():focusAfterClose;
         if(focus?.isConnected&&!app()?.inert)focus.focus({preventScroll:true});focusAfterClose=null;
       }
       for(const a of animations)a.cancel();
+      if(opening&&group.lease){const target=group.lease.pendingTarget||group.lease.target;group.lease.pendingTarget=null;refreshPresentation(group.overlay,target,true);}
       syncInert();done?.();
     };
     group.finish=finish;
     if(!duration||!animations.length){finish();return;}
+    // One explicit timeline origin for all WAAPI effects, rather than separate
+    // start/finish timers for card, background, and controls.
+    const timeline=document.timeline.currentTime;
+    if(timeline!==null)for(const a of animations)try{a.startTime=timeline;}catch(_){}
     Promise.all(animations.map(a=>a.finished)).then(finish,()=>{});
-    // Watchdog only: recovery when a browser/hidden tab never delivers finish.
-    group.watchdog=setTimeout(finish,duration+80);
+    group.watchdog=setTimeout(finish,duration+100);
   }
-  function open(id, blur=18, {dashboardBlur=false,dismiss=null,canDismiss=null,presentation=null,instant=false,done=null}={}){
+  function open(id, blur=18, {dismiss=null,canDismiss=null,presentation=null,instant=false,done=null}={}){
     if(disposed)return;
     const alreadyActive=active.size>0;focusAfterClose=null;
-    active.delete(id);active.set(id,{blur,dashboardBlur,dismiss,canDismiss,presentation});
+    active.delete(id);active.set(id,{blur,dismiss,canDismiss,presentation});
     panel.setRoomMenu?.(false);panel.closeDeviceFilter?.();panel._v41?.endTileResize();armPopupIdle();
     if(!alreadyActive||presentation)transition(true,{presentation,instant,done,owner:id});else done?.();
     syncIdle();
@@ -218,12 +335,15 @@ export function installVegaSurface(panel) {
   function close(id,{presentation=null,instant=false,done=null}={}){
     if(disposed||!active.has(id))return;
     const wasTop=[...active.keys()].at(-1)===id;
+    const oldPresentation=active.get(id)?.presentation;
+    if(!presentation&&oldPresentation){presentation=oldPresentation;instant=true;}
     active.delete(id);
     if(!active.size&&!transient.size){clearTimeout(idleTimer);++idleEpoch;}
     if(active.size){
       if(presentation&&wasTop&&!instant){transition(false,{presentation,done,keepBackdrop:true,owner:id});syncInert();return;}
       if(presentation){
-        if(motion?.overlay===presentation.overlay){interrupt();++epoch;backdrop.classList.add('is-visible');if(profile?.direct)app()?.style.setProperty('--vega-dashboard-blur',`${profile.blur}px`);}
+        if(motion?.overlay===presentation.overlay){interrupt();++epoch;backdrop.classList.add('is-visible');if(profile?.wallpaper){wallpaper().style.filter=`blur(${profile.blur}px)`;app()?.setAttribute('data-dashboard-obscured','');}}
+        release(leases.get(presentation.overlay));
         presentation.overlay.hidden=true;presentation.overlay.inert=true;
       }
       syncInert();done?.();return;
@@ -248,12 +368,12 @@ export function installVegaSurface(panel) {
   window.addEventListener('keydown',escapeDuringMotion,true);
   // A resize or motion-preference change during a transition settles to the
   // valid final surface rather than returning to outdated geometry.
-  const settle=()=>motion?.finish?.();
+  const settle=()=>{motion?.finish?.();for(const lease of leases.values())refreshPresentation(lease.overlay,lease.target,true);};
   const visibility=()=>{if(document.hidden)settle();};
   const motionPreference=window.matchMedia?.('(prefers-reduced-motion: reduce)');
   window.addEventListener('resize',settle);document.addEventListener('visibilitychange',visibility);
   motionPreference?.addEventListener?.('change',settle);
-  function destroy(){disposed=true;for(const r of sheets.values())r.cancel?.();sheets.clear();window.removeEventListener('keydown',escapeDuringMotion,true);window.removeEventListener('resize',settle);document.removeEventListener('visibilitychange',visibility);motionPreference?.removeEventListener?.('change',settle);++epoch;interrupt();active.clear();transient.clear();clearTimeout(idleTimer);++idleEpoch;for(const type of activityEvents)root.removeEventListener(type,activity,{capture:true});clearDashboardBlur();backdrop.hidden=true;backdrop.remove();syncInert();if(panel._surface===api)panel._surface=null;}
-  const api={open,close,track,untrack,hasPopup,hasModal,armPopupIdle,destroy,restoreFocus,syncInert,registerStylesheet,awaitStyles,releaseStylesheet,isAnimating:()=>!!motion,settleMotion:settle,activeNames:()=>[...active.keys()]};
+  function destroy(){disposed=true;for(const r of sheets.values())r.cancel?.();sheets.clear();window.removeEventListener('keydown',escapeDuringMotion,true);window.removeEventListener('resize',settle);document.removeEventListener('visibilitychange',visibility);motionPreference?.removeEventListener?.('change',settle);++epoch;interrupt();for(const lease of [...leases.values()])release(lease);active.clear();transient.clear();clearTimeout(idleTimer);++idleEpoch;for(const type of activityEvents)root.removeEventListener(type,activity,{capture:true});clearDashboardBlur();backdrop.hidden=true;backdrop.remove();syncInert();if(panel._surface===api)panel._surface=null;}
+  const api={open,close,track,untrack,hasPopup,hasModal,armPopupIdle,destroy,restoreFocus,syncInert,registerStylesheet,awaitStyles,releaseStylesheet,refreshPresentation,anchorSlot:node=>[...leases.values()].find(l=>l.node===node)?.slot||null,isAnimating:()=>!!motion,settleMotion:settle,activeNames:()=>[...active.keys()]};
   return api;
 }

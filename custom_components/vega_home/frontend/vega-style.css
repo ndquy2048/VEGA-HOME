@@ -11,7 +11,7 @@
   overflow: hidden;
   background: #b9cbd5;
 }
-:host .app::before {
+:host .app > .vega-wallpaper-plane {
   content: "";
   position: absolute;
   inset: -35px;

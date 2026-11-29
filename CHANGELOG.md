@@ -1,5 +1,12 @@
 # VEGA HOME releases
 
+## 2.1.0 — Original-card morph and wallpaper isolation
+
+- The selected device card itself expands into the device or media control surface and returns to its grid slot. A non-interactive slot preserves layout; existing popup controls and service handlers remain in place.
+- Synchronize card geometry, dashboard visibility and wallpaper blur using one animation timeline. Pause background CSS and Web Animations API motion while device controls are shown, and render only the blurred wallpaper behind them.
+- Show the actual brightness percentage on active dimmable light tiles, and actual speed percentage or preset on active fan tiles. Preserve binary state labels and other device semantics.
+- Add original-node, background-animation suspension, media return and status-label regression tests. Retain the 60-second popup inactivity and lock coordination behavior.
+
 ## 2.0.4 — Popup motion and rendering stability
 
 - Coordinate popup transitions and background blur through a shared visual lifecycle. Animate the card surface separately from the controls, with reduced-motion support.
