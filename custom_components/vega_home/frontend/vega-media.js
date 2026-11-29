@@ -2,10 +2,9 @@
 export function installVegaMedia(panel) {
   if (panel._media) return panel._media;
   const root = panel.shadowRoot;
-  const css = document.createElement('link');
-  css.rel = 'stylesheet';
-  css.href = '/vega_home_static/vega-media.css?v=v203c1';
-  root.append(css);
+  const cssName='vega-media.css',cssURL='/vega_home_static/vega-media.css?v=v204c1';
+  panel._surface?.registerStylesheet(cssName,cssURL);
+  let pendingOpen=0;
   const overlay = document.createElement('div');
   overlay.className = 'am-overlay';
   overlay.hidden = true;
@@ -37,7 +36,6 @@ export function installVegaMedia(panel) {
   let current = null, pending = false, disposed = false;
   let artRequest=0, requestedArt=null, lastArt='', artOwner='';
   let focusBefore = null;
-  let closeTimer = null;
   let openSerial = 0;
   let progressTimer=null, playTimer=null, noticeTimer=null, playRequest=null, noticeKey='';
   const $ = sel => overlay.querySelector(sel);
@@ -170,7 +168,7 @@ export function installVegaMedia(panel) {
     update();
   }
   async function action(command, data={}) {
-    if(!current || pending || !eligible(state()) || !panel._hass?.callService)return;
+    if(!current || overlay.inert || pending || !eligible(state()) || !panel._hass?.callService)return;
     const serial=openSerial;
     const play=command==='media_play'?{ack:false}:null;
     const stillCurrent=()=>!disposed&&current&&serial===openSerial&&(!play||playRequest===play);
@@ -195,19 +193,17 @@ export function installVegaMedia(panel) {
       else{setLabel('.am-footnote',panel.t('error.control'));resetAction();update();}
     }
   }
+  let mediaAnchor=null;
   function close() {
-    if(!current)return;
+    ++pendingOpen;if(!current)return;
     ++openSerial;
-    overlay.classList.remove('am-visible');
-    panel._surface?.close('media');
-    clearTimeout(closeTimer);
-    closeTimer=setTimeout(()=>{if(!overlay.classList.contains('am-visible'))overlay.hidden=true;},220);
+    panel._surface?.close('media',{presentation:{overlay,target:$('.am-dialog'),anchor:mediaAnchor}});
     clearInterval(progressTimer);progressTimer=null;resetAction();showNotice();
     current=null;lastMetadata='';
     panel._surface?.restoreFocus(focusBefore);
   }
   function click(e){
-    if(!current)return;
+    if(!current||overlay.inert)return;
     if(e.target===overlay){close();return;}
     const b=e.target.closest('button[data-media-act]');
     if(!b)return;
@@ -222,7 +218,7 @@ export function installVegaMedia(panel) {
     if(e.target.matches('[data-media-volume]'))void action('volume_set',{volume_level:Number(e.target.value)/100});
     if(e.target.matches('[data-media-seek]'))void action('media_seek',{seek_position:Number(e.target.value)});
   }
-  function keydown(e){if(current&&e.key==='Escape'){e.stopPropagation();close();}}
+  function keydown(e){if(current&&panel._surface?.activeNames().at(-1)==='media'&&e.key==='Escape'){e.stopPropagation();close();}}
   // : horizontal swipe over artwork/details changes tracks for MA.
   // Touching the seek/volume sliders keeps their native drag behavior.
   let swipeStart=null;
@@ -249,49 +245,27 @@ export function installVegaMedia(panel) {
   const api={
     open(d,anchor=null,{instant=false}={}){
       if(disposed||d?.entity_id?.split('.')[0]!=='media_player')return false;
+      const request=++pendingOpen,user=panel._hass?.user?.id,entry=panel._panelInfo?.config?.entry_id;
+      const ready=panel._surface?.awaitStyles(cssName,cssURL);
+      if(ready){ready.then(ok=>{if(disposed||request!==pendingOpen||user!==panel._hass?.user?.id||entry!==panel._panelInfo?.config?.entry_id||(anchor&&!anchor.isConnected))return;
+        if(ok)api.open(d,anchor,{instant});else panel.showError?.(panel.t('error.control'));
+      });return true;}
       if(overlay.hidden)focusBefore=root.activeElement;
-      clearTimeout(closeTimer);
       const serial=++openSerial;
       resetAction();showNotice();
-      panel._surface?.open('media',16,{dismiss:close});
-      current=d;lastMetadata='';overlay.hidden=false;
-      overlay.classList.remove('am-visible');
-      overlay.querySelector('.am-dialog').classList.add('v43-prep');
-      const rect=anchor?.getBoundingClientRect?.();
-      const dialog=$('.am-dialog'),frame=overlay.getBoundingClientRect();
-      const naturalW=dialog.offsetWidth,naturalH=dialog.offsetHeight;
-      if(rect&&naturalW&&naturalH){
-        dialog.style.setProperty('--v43-origin-x',`${rect.left+rect.width/2-frame.left-frame.width/2}px`);
-        dialog.style.setProperty('--v43-origin-y',`${rect.top+rect.height/2-frame.top-frame.height/2}px`);
-        dialog.style.setProperty('--v43-origin-sx',String(Math.max(.08,Math.min(.9,rect.width/naturalW))));
-        dialog.style.setProperty('--v43-origin-sy',String(Math.max(.08,Math.min(.9,rect.height/naturalH))));
-      }
-      void getComputedStyle(dialog).transform; // commit origin-size start frame
-      if(instant){
-        // Render the destination popup fully while the playlist surface is
-        // still opaque. No intermediate glimpse of Home through half-faded C.
-        overlay.style.setProperty('transition','none','important');
-        dialog.style.setProperty('transition','none','important');
-        dialog.classList.remove('v43-prep');
-        overlay.classList.add('am-visible');
-        void overlay.offsetWidth;
-        requestAnimationFrame(()=>{if(disposed||serial!==openSerial)return;
-          overlay.style.removeProperty('transition');dialog.style.removeProperty('transition');});
-      }else{
-        overlay.style.removeProperty('transition');dialog.style.removeProperty('transition');
-        requestAnimationFrame(()=>{if(disposed||serial!==openSerial)return;dialog.classList.remove('v43-prep');
-          requestAnimationFrame(()=>{if(!disposed&&serial===openSerial)overlay.classList.add('am-visible');});});
-      }
+      current=d;lastMetadata='';overlay.hidden=false;overlay.classList.add('am-visible');overlay.inert=true;
+      mediaAnchor=anchor?.closest?.('.v41-card')||anchor;
       $('#am-heading').textContent=panel.deviceName(d);
       $('.am-close').setAttribute('aria-label',panel.t('popup.close'));
       clearInterval(progressTimer);progressTimer=setInterval(()=>updateProgress(),1000);
-      update();$('.am-close').focus();return true;
+      update();panel._surface?.open('media',16,{dismiss:close,instant,presentation:{overlay,target:$('.am-dialog'),anchor:mediaAnchor},done:()=>{if(serial===openSerial&&current) $('.am-close').focus();}});return true;
     },
+    ready:()=>panel._surface?.awaitStyles(cssName,cssURL)||Promise.resolve(true),
     onHass:updatePlayback,
     onLanguageChange(){lastMetadata='';refreshAria();if(noticeKey)setLabel('.am-notice-text',panel.t(noticeKey));update();},
     close,
-    destroy(){disposed=true;++artRequest;panel._surface?.close('media');clearTimeout(closeTimer);clearInterval(progressTimer);
-      resetAction();clearTimeout(noticeTimer);window.removeEventListener('keydown',keydown);overlay.removeEventListener('click',click);overlay.removeEventListener('change',change);body.removeEventListener('pointerdown',mediaDown);body.removeEventListener('pointerup',mediaUp);overlay.remove();css.remove();if(panel._media===api)panel._media=null;}
+    destroy(){disposed=true;++pendingOpen;++artRequest;panel._surface?.close('media');clearInterval(progressTimer);
+      resetAction();clearTimeout(noticeTimer);window.removeEventListener('keydown',keydown);overlay.removeEventListener('click',click);overlay.removeEventListener('change',change);body.removeEventListener('pointerdown',mediaDown);body.removeEventListener('pointerup',mediaUp);overlay.remove();panel._surface?.releaseStylesheet(cssName);if(panel._media===api)panel._media=null;}
   };
   return api;
 }

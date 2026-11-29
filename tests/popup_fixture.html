@@ -2,8 +2,10 @@
 <style>html,body{margin:0;width:100%;height:100%;background:#243348;font-family:Arial,sans-serif;color:white}#host{display:block;width:100vw;height:100dvh}</style></head><body><div id="host"></div><script type="module">
 import {installVegaPopup} from '../custom_components/vega_home/frontend/vega-popup.js';
 import {installVegaSurface} from '../custom_components/vega_home/frontend/vega-surface.js';
+import '../custom_components/vega_home/frontend/vega-panel.js';
 const host=document.querySelector('#host'); const root=host.attachShadow({mode:'open'});
-root.innerHTML=`<link rel="stylesheet" href="/vega_home_static/vega-v41.css"><div class="app"><div class="tiles" style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:20px;height:80vh;box-sizing:border-box">${Array.from({length:6},(_,i)=>`<div style="border-radius:28px;backdrop-filter:blur(15px);background:linear-gradient(${i*17}deg,#274b72d9,#4089a477);font-size:24px;padding:18px">Room ${i+1}</div>`).join('')}</div></div>`;
+const baseStyles=customElements.get('vega-home')?.prototype.styles()||'';
+root.innerHTML=`<style>${baseStyles}</style><link rel="stylesheet" href="/vega_home_static/vega-style.css"><link rel="stylesheet" href="/vega_home_static/vega-v41.css"><link rel="stylesheet" href="/vega_home_static/vega-setup.css"><link rel="stylesheet" href="/vega_home_static/vega-media.css"><div class="app" style="display:block;position:fixed;inset:0"><div class="side" style="height:34px">Rooms · Dashboard</div><div class="tabs" style="height:34px">Devices · Camera</div><div class="tiles cards v41-grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:20px;height:65vh;box-sizing:border-box">${Array.from({length:6},(_,i)=>`<div class="card v41-card" data-device="${i}" data-origin-room="0" style="font-size:24px;padding:18px"><button class="symbol vega-icon-toggle" type="button">◉</button><span class="detail"><strong>Room ${i+1}</strong><small>Light ${i+1}</small></span></div>`).join('')}</div></div><div id="confirm" class="confirm-overlay" hidden><div class="confirm-dialog" role="dialog"><strong id="confirm-title"></strong><button id="cancel-off">Cancel</button><button id="accept-off">Off</button></div></div>`;
 const state={
  'light.dimmer':{entity_id:'light.dimmer',state:'on',attributes:{supported_color_modes:['brightness'],brightness:128}},
  'light.color':{entity_id:'light.color',state:'on',attributes:{supported_color_modes:['hs'],brightness:128,hs_color:[110,100]}},
@@ -24,7 +26,7 @@ const panel={shadowRoot:root,_hass:hass,t:key=>key,language:'en',_screensaver:{s
 };
 panel._surface=installVegaSurface(panel);panel._popup=installVegaPopup(panel);
 window.vegaFixture={root,panel,data,state,popup:panel._popup,
- open(type){const id=type==='light'?'light.dimmer':type==='color'?'light.color':type==='switch'?'switch.test':'climate.test';panel._popup.open({entity_id:id});return id;},
+ open(type){const id=type==='light'?'light.dimmer':type==='color'?'light.color':type==='switch'?'switch.test':'climate.test';panel._popup.open({entity_id:id},root.querySelector('.tiles .v41-card'));return id;},
  push(id,brightness){state[id].attributes.brightness=Math.round(brightness*255/100);panel._popup.onHass();},
  resolve(){const v=data.pending.shift();if(v)v.resolve();return !!v;},
  reject(){const v=data.pending.shift();if(v)v.reject(new Error('fixture failure'));return !!v;},

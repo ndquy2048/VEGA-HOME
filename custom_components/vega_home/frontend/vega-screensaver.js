@@ -1,8 +1,8 @@
-import {expandImageURL,randomImageSource} from './vega-wallpaper.js?v=v203c1';
+import {expandImageURL,randomImageSource} from './vega-wallpaper.js?v=v204c1';
 
 /* VEGA HOME: independent A/B/C surface coordinator; pointer-safe media seek unchanged. */
 
-import {installLockScreenPower} from './vega-screen-power.js?v=v203c1';
+import {installLockScreenPower} from './vega-screen-power.js?v=v204c1';
 export function installVegaScreensaver(panel) {
   if (panel._screensaver) return panel._screensaver;
 
@@ -2920,7 +2920,7 @@ export function installVegaScreensaver(panel) {
       clearMiniFade();
       overlay.classList.remove('is-open','is-preparing-lock');
       overlay.style.transition='';overlay.style.opacity='';overlay.style.zIndex='';
-      if(home){home.hidden=false;home.inert=false;home.classList.remove('vega-home-in-lock');home.style.transition='';home.style.opacity='';home.style.zIndex='';}
+      if(home){home.hidden=false;home.inert=!!panel._surface?.hasModal();home.classList.remove('vega-home-in-lock');home.style.transition='';home.style.opacity='';home.style.zIndex='';}
       cancelPlayerMorph();
       miniMode=false;
       overlay.classList.remove('is-mini','is-morphing','is-collapsing','is-expanding');
@@ -3144,7 +3144,7 @@ export function installVegaScreensaver(panel) {
       releaseMusicPhotoWait?.();
       cancelSurfaceTransition();
       const home=homeSurface();
-      if(home){home.hidden=false;home.inert=false;home.classList.remove('vega-home-in-lock');home.style.transition='';home.style.opacity='';home.style.zIndex='';}
+      if(home){home.hidden=false;home.inert=!!panel._surface?.hasModal();home.classList.remove('vega-home-in-lock');home.style.transition='';home.style.opacity='';home.style.zIndex='';}
       ++folderVersion;
       ++slideVersion;
       invalidatePhotoCache();

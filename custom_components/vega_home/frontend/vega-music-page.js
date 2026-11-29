@@ -4,7 +4,7 @@
 export function installVegaMusicPage(panel) {
   if(panel._musicPage)return panel._musicPage;
   const root=panel.shadowRoot;
-  const css=document.createElement('link');css.rel='stylesheet';css.href='/vega_home_static/vega-music-page.css?v=v203c1';root.append(css);
+  const css=document.createElement('link');css.rel='stylesheet';css.href='/vega_home_static/vega-music-page.css?v=v204c1';root.append(css);
   const page=document.createElement('section');page.className='amp-page';page.hidden=true;
   page.innerHTML=`<div class="amp-content"><header class="amp-header">
     <button type="button" class="amp-home" data-music-action="back" data-i18n-aria="music.back" aria-label="">‹</button>
@@ -49,22 +49,29 @@ export function installVegaMusicPage(panel) {
     page.classList.remove('is-pending');contentPlane.inert=false;
   }
   const returnWithoutLock=()=>origin==='lock'?'home':origin;
-  function prepareNonLockDestination(){
+  let destinationPreparation=null;
+  async function prepareNonLockDestination(){
     panel.updateHomeStates?.({underMusic:true});
     if(exitDestination==='media'){
-      // No-lock playback returns to the active device's usual media popup.
+      // Do not uncover the full-screen browser until the actual media CSS
+      // is ready; the instant path must be painted before the exit starts.
+      const media=panel._media||await panel.loadMedia?.();
+      if(!media||!await media.ready?.()||disposed||!open||exitDestination!=='media')return false;
       if(!panel.openActiveMediaPopup?.({instant:true})&&originDevice)
         panel._media?.open?.(originDevice,null,{instant:true});
     }
+    return true;
   }
   function onLockAvailabilityChange(){
     if(!open||!leaving||exitDestination!=='lock'||panel.isLockAllowed())return;
     exitDestination=returnWithoutLock();
-    prepareNonLockDestination();
+    destinationPreparation=prepareNonLockDestination();
   }
-  function finishExit(){
+  async function finishExit(){
     if(!open)return;
     onLockAvailabilityChange();
+    if(destinationPreparation&&!await destinationPreparation)exitDestination='home';
+    destinationPreparation=null;if(disposed||!open)return;
     clearTimeout(exitTimer);exitTimer=null;
     open=false;leaving=false;page.hidden=true;
     page.classList.remove('amp-leaving');clearPending();closeMenu();
@@ -101,7 +108,9 @@ export function installVegaMusicPage(panel) {
         leaving=false;clearPending();say('music.lockUnavailable');
         return;
       }
-    }else prepareNonLockDestination();
+    }else destinationPreparation=prepareNonLockDestination();
+    if(destinationPreparation&&!await destinationPreparation)exitDestination='home';
+    destinationPreparation=null;if(disposed||seq!==request)return;
     // The return layer exists NOW; only the single C surface fades out.
     void page.offsetWidth;
     page.classList.add('amp-leaving');

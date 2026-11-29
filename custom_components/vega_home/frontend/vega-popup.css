@@ -1,13 +1,12 @@
 /* Device popup owns its geometry, colors and motion. The shared Surface owns
    the only viewport backdrop; pickers use static content blur and opaque cards. */
 .ap-overlay[hidden]{display:none!important;}
-.ap-overlay{--vega-popup-surface:rgba(55,70,82,.90);position:fixed;inset:0;z-index:200;display:grid;place-items:center;padding:calc(16px + var(--vega-safe-top,0px)) 22px 16px;box-sizing:border-box;background:transparent;opacity:0;pointer-events:none;transition:opacity 215ms cubic-bezier(.4,0,.2,1);}
+.ap-overlay{--vega-popup-surface:rgba(55,70,82,.90);position:fixed;inset:0;z-index:200;display:grid;place-items:center;padding:calc(16px + var(--vega-safe-top,0px)) 22px 16px;box-sizing:border-box;background:transparent;opacity:1;pointer-events:auto;}
 :host([data-theme="light"]) .ap-overlay{--vega-popup-surface:rgba(73,78,77,.94);}
-.ap-dialog{width:min(510px,100%);max-height:calc(100dvh - 32px - var(--vega-safe-top,0px));display:flex;flex-direction:column;min-height:0;overflow:hidden;border:0;border-radius:14px;background:var(--vega-popup-surface);color:#fff;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 18px 48px #0005,inset 0 1px 0 #ffffff1c;-webkit-font-smoothing:antialiased;transform-origin:center;transform:translate(var(--v43-origin-x,0px),var(--v43-origin-y,0px)) scale(var(--v43-origin-sx,.82),var(--v43-origin-sy,.82));opacity:.35;transition:transform 205ms cubic-bezier(.22,.9,.25,1),opacity 195ms ease;}
+.ap-dialog{width:min(510px,100%);max-height:calc(100dvh - 32px - var(--vega-safe-top,0px));display:flex;flex-direction:column;min-height:0;overflow:hidden;border:0;border-radius:14px;background:var(--vega-popup-surface);color:#fff;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 18px 48px #0005,inset 0 1px 0 #ffffff1c;-webkit-font-smoothing:antialiased;}
 :host .ap-dialog :is(.ap-chip,.ap-speed,.ap-power-button,.ap-temp-preset).is-selected,
 .ap-v41-picker-options button.selected{background:var(--v452-active-bg);color:var(--v452-active-ink);border-color:transparent;}
 :host .ap-dialog :is(.ap-chip,.ap-speed,.ap-power-button,.ap-temp-preset).is-selected :is(span,small,b,svg){color:var(--v452-active-ink);}
-.ap-dialog.v43-prep{transition:none;}
 @media(prefers-reduced-motion:reduce){
 .ap-dialog{transition:none;}
 }
@@ -246,7 +245,6 @@
 .ap-color-more{transition:background-color .22s ease,
   border-color .22s ease, color .22s ease, box-shadow .22s ease, opacity .22s ease;}
 .ap-overlay.ap-visible{opacity:1;pointer-events:auto;}
-.ap-overlay.ap-visible .ap-dialog{transform:translate(0,0) scale(1);opacity:1;}
 .ap-brightness-fill{transition:none;}
 @media (prefers-reduced-motion:reduce){
 .ap-brightness-fill{transition-duration:0ms!important;}
@@ -336,9 +334,8 @@
 .ap-main-content.is-picker-underlay{filter:blur(4px);pointer-events:none;}
 .ap-v41-picker[hidden]{display:none!important;}
 .ap-v41-picker{position:absolute;z-index:15;inset:0;display:grid;place-items:center;padding:calc(12px + var(--vega-safe-top,0px)) 12px 12px;background:rgba(9,19,30,.26);}
-.ap-v41-picker-card{width:min(340px,100%);max-height:100%;border-radius:12px;display:flex;flex-direction:column;overflow:hidden;color:#fff;background:rgba(30,45,58,.97);border:1px solid #ffffff40;box-shadow:0 18px 35px #0005;transform-origin:center center;transform:translate(var(--picker-x,0px),var(--picker-y,0px)) scale(var(--picker-sx,.65),var(--picker-sy,.65));opacity:.35;transition:transform 180ms cubic-bezier(.23,.78,.19,1),opacity 180ms ease;}
+.ap-v41-picker-card{width:min(340px,100%);max-height:100%;border-radius:12px;display:flex;flex-direction:column;overflow:hidden;color:#fff;background:rgba(30,45,58,.97);border:1px solid #ffffff40;box-shadow:0 18px 35px #0005;}
 :host([data-theme="light"]) .ap-v41-picker-card{background:rgba(72,78,80,.97);}
-.ap-v41-picker.is-visible .ap-v41-picker-card{transform:translate(0,0) scale(1);opacity:1;}
 .ap-v41-picker-card>header{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:8px 11px;border-bottom:1px solid #ffffff28;}
 .ap-v41-picker-card>header strong{font-size:13px;}
 .ap-v41-picker-card>header button{width:30px;height:30px;border:0;border-radius:8px;background:#ffffff21;color:#fff;font-size:22px;}

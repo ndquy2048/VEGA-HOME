@@ -1,6 +1,6 @@
-import {installVegaWallpaper} from './vega-wallpaper.js?v=v203c1';
-import {installVegaNavigation} from './vega-navigation.js?v=v203c1';
-import {installVegaSystemMedia} from './vega-system-media.js?v=v203c1';
+import {installVegaWallpaper} from './vega-wallpaper.js?v=v204c1';
+import {installVegaNavigation} from './vega-navigation.js?v=v204c1';
+import {installVegaSystemMedia} from './vega-system-media.js?v=v204c1';
 /* VEGA HOME: responsive tiles and appearance/startup settings. */
 export function installVegaAppearance(panel) {
   const root=panel.shadowRoot;
@@ -63,7 +63,7 @@ export function installVegaAppearance(panel) {
         ? `<button type="button" class="vega-icon-toggle vega-climate-toggle" data-device-toggle="${i}" aria-pressed="false"><span class="climate-current" aria-hidden="true">—°</span></button>`
         : `<button type="button" class="symbol vega-icon-toggle" data-device-toggle="${i}" aria-pressed="false">${panel.deviceIcon(d)}<span class="vega-icon-warning" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M11.1 3.3 1.4 19.1c-.5 1 .3 2.2 1.5 2.2h18.2c1.2 0 2-1.2 1.4-2.2L12.9 3.3a1 1 0 0 0-1.8 0Z" fill="currentColor"/><path d="M12 8.6v5.7m0 3.1v.2" stroke="#523D24" stroke-width="2.2" stroke-linecap="round"/></svg></span></button>`;
       const name=esc(panel.deviceName(d));
-      return `<div class="card v41-card device-type-${tileKind}${isHalfSize(d)?' is-compact':''}" data-display-kind="${kind}" data-device="${i}" data-origin-room="${roomIndex}" style="${panel.devicePaletteStyle(kind)}" role="button" tabindex="0" aria-keyshortcuts="Shift+F10" aria-label="${name}">
+      return `<div class="card v41-card device-type-${tileKind}${isHalfSize(d)?' is-compact':''}" data-display-kind="${kind}" data-device="${i}" data-origin-room="${roomIndex}" data-vega-entity="${esc(d.entity_id)}" data-vega-room="${esc(panel.rooms[roomIndex]?.name||'')}" data-vega-area="${esc(panel.rooms[roomIndex]?.area_id||'')}" style="${panel.devicePaletteStyle(kind)}" role="button" tabindex="0" aria-keyshortcuts="Shift+F10" aria-label="${name}">
         <button type="button" class="vega-tile-resize" data-device-resize="${i}" hidden aria-label="${esc(resizeLabel(d))}">${resizeIcon(isHalfSize(d))}</button>
         ${toggle}<span class="detail"><strong>${name}</strong><small class="device-status">${esc(panel.t('status.loading'))}</small></span></div>`;
     };

@@ -1,10 +1,10 @@
-import {DEFAULT_ICONS,normalizeIcon,entityKind,mdiIconMarkup,paletteStyle,MDI_READY} from './vega-icons.js?v=v203c1';
-import {fanCapabilities,climateControls,monitoredPlayers} from './vega-device-model.js?v=v203c1';
-import {installVegaLocale,LOCALE_WORDS,LANGUAGE_META} from './vega-i18n.js?v=v203c1';
-import { installVegaConfiguration } from './vega-config.js?v=v203c1';
-import { installVegaAppearance } from "./vega-v41.js?v=v203c1";
-import { installVegaSurface } from "./vega-surface.js?v=v203c1";
-import {vegaRequest} from './vega-request.js?v=v203c1';
+import {DEFAULT_ICONS,normalizeIcon,entityKind,mdiIconMarkup,paletteStyle,MDI_READY} from './vega-icons.js?v=v204c1';
+import {fanCapabilities,climateControls,monitoredPlayers} from './vega-device-model.js?v=v204c1';
+import {installVegaLocale,LOCALE_WORDS,LANGUAGE_META} from './vega-i18n.js?v=v204c1';
+import { installVegaConfiguration } from './vega-config.js?v=v204c1';
+import { installVegaAppearance } from "./vega-v41.js?v=v204c1";
+import { installVegaSurface } from "./vega-surface.js?v=v204c1";
+import {vegaRequest} from './vega-request.js?v=v204c1';
 const DEVICE_MEMORY_FIELDS = {
   light:['brightness','color_mode','color_temp_kelvin','hs_color','effect'],
   climate:['temperature','fan_mode','swing_mode','swing_horizontal_mode','target_temp_high','target_temp_low','preset_mode'],
@@ -62,12 +62,11 @@ class VegaHomePanel extends HTMLElement {
     this._media = null;
     this._musicPage = null;
     this._surface = null;
-    this._confirmEpoch = 0;
+    this._confirmIntent = null;
     // Header artwork: ignore late image loads after song/player changes.
     this._headerArtworkEpoch = 0;
     this._headerArtworkPending = '';
     this._headerArtworkOwner = '';
-    this._confirmOpenRAF = [];
     this.screenBusy = false;
     this.themePreference = this.readThemePreference();
     this._locale=installVegaLocale(this);
@@ -77,7 +76,7 @@ class VegaHomePanel extends HTMLElement {
   // The version displayed by every settings/editor dialog follows the HA
   // integration manifest so dialogs display the current integration version.
   get releaseVersion() {
-    return this._panelInfo?.config?.integration_version || '2.0.3';
+    return this._panelInfo?.config?.integration_version || '2.0.4';
   }
 
   /* KẾT NỐI HOME ASSISTANT */
@@ -85,6 +84,7 @@ class VegaHomePanel extends HTMLElement {
   set panel(value) {
     const previous = this._panelInfo?.config;
     this._panelInfo = value;
+    if(previous?.entry_id!==value?.config?.entry_id){this._pendingPopup=null;this._popup?.close?.(true);this._media?.close?.();this.closeConfirm?.();}
     if (previous?.entry_id !== value?.config?.entry_id ||
         previous?.config_revision !== value?.config?.config_revision) {
       ++this._configEpoch;
@@ -99,6 +99,7 @@ class VegaHomePanel extends HTMLElement {
     this._hass = value;
     this._locale?.onHass();
     if (previousUser !== value?.user?.id) {
+      this._pendingPopup=null;this._popup?.close?.(true);this._media?.close?.();this.closeConfirm?.();
       ++this._configEpoch;
       this._configController?.abort();
       this._configWaiting = true;
@@ -183,9 +184,9 @@ class VegaHomePanel extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
       <style>${this.styles()}</style>
-      <link rel="stylesheet" href="/vega_home_static/vega-style.css?v=v203c1">
-      <link rel="stylesheet" href="/vega_home_static/vega-v41.css?v=v203c1">
-      <link rel="stylesheet" href="/vega_home_static/vega-setup.css?v=v203c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-style.css?v=v204c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-v41.css?v=v204c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-setup.css?v=v204c1">
 
       <div class="app">
 
@@ -342,7 +343,7 @@ class VegaHomePanel extends HTMLElement {
     if(!this.isLockAllowed())return Promise.resolve(null);
     if(this._screensaver)return Promise.resolve(this._screensaver);
     if(this._screensaverLoading)return this._screensaverLoading;
-    this._screensaverLoading=import("/vega_home_static/vega-screensaver.js?v=v203c1")
+    this._screensaverLoading=import("/vega_home_static/vega-screensaver.js?v=v204c1")
       .then(({ installVegaScreensaver }) => {
         if (this.isConnected&&this.isLockAllowed()) {
           this._screensaver = installVegaScreensaver(this);
@@ -360,21 +361,21 @@ class VegaHomePanel extends HTMLElement {
   loadPopup() {
     if(this._popup || this._popupLoading)return;
     this._popupLoading=true;
-    import("/vega_home_static/vega-popup.js?v=v203c1")
+    import("/vega_home_static/vega-popup.js?v=v204c1")
       .then(({ installVegaPopup }) => {
         if (this.isConnected) {
           this._popup = installVegaPopup(this);
-          if(this._pendingPopup){const d=this._pendingPopup;this._pendingPopup=null;this._popup.open(d.device,d.anchor);}
+          if(this._pendingPopup){const d=this._pendingPopup;this._pendingPopup=null;if(d.user===this._hass?.user?.id&&d.entry===this._panelInfo?.config?.entry_id&&d.tab===this.tab&&d.room===this.room&&(!d.anchor||d.anchor.isConnected))this._popup.open(d.device,d.anchor);}
         }
       })
-      .catch(error => console.error("VEGA Popup:", error))
+      .catch(error => {this._pendingPopup=null;console.error("VEGA Popup:", error);this.showError(this.t('error.control'));})
       .finally(()=>{this._popupLoading=false;});
   }
 
   loadMedia() {
-    if(this._media||this._mediaLoading)return;
-    this._mediaLoading=true;
-    import('/vega_home_static/vega-media.js?v=v203c1')
+    if(this._media)return Promise.resolve(this._media);
+    if(this._mediaLoading)return this._mediaLoading;
+    this._mediaLoading=import('/vega_home_static/vega-media.js?v=v204c1')
       .then(({ installVegaMedia }) => {
         if (this.isConnected) {
           this._media = installVegaMedia(this);
@@ -383,9 +384,12 @@ class VegaHomePanel extends HTMLElement {
             this._pendingActiveMediaOpen=null;
             this.openActiveMediaPopup(options);
           }
+          return this._media;
         }
-      }).catch(error => console.error('Apple Media:', error))
+        return null;
+      }).catch(error => {console.error('Apple Media:', error);return null;})
       .finally(()=>{this._mediaLoading=false;});
+    return this._mediaLoading;
   }
 
   /* : never silently redirect the MA stereo group to an unrelated HomePod. */
@@ -456,7 +460,7 @@ class VegaHomePanel extends HTMLElement {
   loadMusicPage() {
     if(this._musicPage||this._musicPageLoading)return;
     this._musicPageLoading=true;
-    import('/vega_home_static/vega-music-page.js?v=v203c1')
+    import('/vega_home_static/vega-music-page.js?v=v204c1')
       .then(({installVegaMusicPage}) => {
         if(this.isConnected){this._musicPage=installVegaMusicPage(this);
           if(this._musicOpenQueued){this._musicOpenQueued=false;this._musicPage.open(...this._musicOrigin);}}
@@ -532,13 +536,12 @@ class VegaHomePanel extends HTMLElement {
     this._surface?.destroy();
     this._musicOpenQueued=false;
     this.cancelTabTransition();
-    for(const raf of this._confirmOpenRAF)cancelAnimationFrame(raf);
-    this._confirmOpenRAF=[];++this._confirmEpoch;
+    this._confirmIntent=null;
+    const confirm=this.shadowRoot.getElementById('confirm');if(confirm)confirm.hidden=true;
     
     this.stopCamera();
     this.closeDeviceFilter();
     clearTimeout(this.errorTimer);this.errorTimer=null;
-    clearTimeout(this._v45ConfirmTimer);
   }
 
   /*  — LIGHT / DARK / AUTO (ASIA/TOKYO) */
@@ -625,8 +628,7 @@ class VegaHomePanel extends HTMLElement {
     set("#header-nowplaying", "media.speakerNowPlaying", "ariaLabel");
     set("#header-nowplaying", "music.music", "title");
     const confirm=this.shadowRoot.getElementById('confirm');
-    const pendingDevice=this.getDevice(Number(confirm?.dataset.index));
-    const message=pendingDevice?.confirm_message?.trim()||this.t('device.confirmDefault');
+    const message=this._confirmIntent?.message||this.t('device.confirmDefault');
     if(confirm?.querySelector('#confirm-title'))confirm.querySelector('#confirm-title').textContent=message;
     set("#cancel-off", "cancel");
     set("#accept-off", "power.off");
@@ -843,6 +845,7 @@ class VegaHomePanel extends HTMLElement {
       .flatMap(device=>[device.entity_id,...this.climateControls(device).map(control=>control.entity_id)])))];
     this.syncDeviceMemory();
     if(render){
+      this._surface?.settleMotion?.();
       if(keepView)this.renderHomeView(view);
       else this.render();
     }else this._homeRenderPending=true;
@@ -1947,7 +1950,7 @@ class VegaHomePanel extends HTMLElement {
       return;
     }
     if(!this._popup?.open(device,anchor)){
-      if(!this._popup){this._pendingPopup={device,anchor};this.loadPopup();}
+      if(!this._popup){this._pendingPopup={device,anchor,user:this._hass?.user?.id,entry:this._panelInfo?.config?.entry_id,tab:this.tab,room:this.room};this.loadPopup();}
       else this.showError(this.t('error.control'));
     }
   }
@@ -1957,55 +1960,54 @@ class VegaHomePanel extends HTMLElement {
   /* Confirmation policy is configured per device, not per visual type. */
 
   confirmOff(index,anchor=null) {
-    const overlay =
-      this.shadowRoot.getElementById(
-        "confirm"
-      );
+    const overlay=this.shadowRoot.getElementById('confirm');
+    const record=this.deviceEntries().find(e=>e.index===index),device=record?.device;
+    const room=this.rooms[record?.roomIndex];
+    if(!device||!room||!this.requiresOffConfirmation(device))return false;
+    const source=anchor?.closest?.('.v41-card')||this.shadowRoot.querySelector(`.v41-card[data-device="${index}"]`);
+    this._confirmIntent={entity:device.entity_id,room:room.name,area:room.area_id,
+      message:device.confirm_message?.trim()||'',user:this._hass?.user?.id,entry:this._panelInfo?.config?.entry_id,source};
+    overlay.querySelector('#confirm-title').textContent=this._confirmIntent.message||this.t('device.confirmDefault');
+    overlay.hidden=false;overlay.classList.add('v43-visible');
+    const dialog=overlay.querySelector('.confirm-dialog');
+    this._surface?.open('confirm',18,{dismiss:()=>this.closeConfirm(),presentation:{overlay,target:dialog,anchor:null},done:()=>{if(this._confirmIntent&&!overlay.hidden)overlay.querySelector('#cancel-off')?.focus({preventScroll:true});}});
+    return true;
+  }
 
-    this._surface?.open('confirm',18,{dismiss:()=>this.closeConfirm()});
-    clearTimeout(this._v45ConfirmTimer);
-    for(const raf of this._confirmOpenRAF)cancelAnimationFrame(raf);
-    this._confirmOpenRAF=[];
-    const epoch=++this._confirmEpoch;
-    const device=this.getDevice(index);
-    overlay.querySelector('#confirm-title').textContent=device?.confirm_message?.trim()||this.t('device.confirmDefault');
-    overlay.dataset.index = index;
-    overlay.hidden = false;
-    overlay.querySelector('.confirm-dialog').classList.add('v43-prep');
-    const dialog=overlay.querySelector('.confirm-dialog'),sr=anchor?.getBoundingClientRect?.(),frame=overlay.getBoundingClientRect();
-    const naturalW=dialog.offsetWidth,naturalH=dialog.offsetHeight;
-    if(sr&&naturalW&&naturalH){
-      dialog.style.setProperty('--v43-origin-x',`${sr.left+sr.width/2-frame.left-frame.width/2}px`);
-      dialog.style.setProperty('--v43-origin-y',`${sr.top+sr.height/2-frame.top-frame.height/2}px`);
-      dialog.style.setProperty('--v43-origin-sx',String(Math.max(.1,sr.width/naturalW)));
-      dialog.style.setProperty('--v43-origin-sy',String(Math.max(.1,sr.height/naturalH)));
+  resolveConfirmDevice(intent){
+    if(!intent||intent.user!==this._hass?.user?.id||intent.entry!==this._panelInfo?.config?.entry_id)return null;
+    const index=this.findRoom(intent.room,intent.area),room=this.rooms[index];
+    const matches=(room?.devices||[]).filter(d=>d.entity_id===intent.entity);
+    if(matches.length!==1)return null;
+    const device=matches[0],info=this.stateInfo(device);
+    return this.requiresOffConfirmation(device)&&!info.unavailable&&info.on&&(device.confirm_message?.trim()||'')===intent.message?device:null;
+  }
+
+  acceptConfirm(){
+    const overlay=this.shadowRoot.getElementById('confirm'),intent=this._confirmIntent;
+    if(!intent||overlay.hidden||overlay.inert)return false;
+    const device=this.resolveConfirmDevice(intent);this.closeConfirm();
+    if(!device)return false;
+    if(!this._popup?.confirmPowerOff(device)){
+      const domain=device.entity_id.split('.')[0];
+      if(domain==='climate')void this.sendClimateToggle(device,'off');
+      else if(domain==='media_player')void this._hass?.callService('media_player','media_pause',{entity_id:device.entity_id});
+      else if(['switch','light','fan'].includes(domain))void this.sendService(device,'turn_off');
     }
-    overlay.classList.remove('v43-visible');void getComputedStyle(dialog).transform;
-    const first=requestAnimationFrame(()=>{
-      if(epoch!==this._confirmEpoch||overlay.hidden)return;
-      dialog.classList.remove('v43-prep');
-      const second=requestAnimationFrame(()=>{
-        if(epoch===this._confirmEpoch&&!overlay.hidden)overlay.classList.add('v43-visible');
-      });this._confirmOpenRAF.push(second);
-    });this._confirmOpenRAF.push(first);
+    return true;
   }
 
   closeConfirm() {
-    const overlay = this.shadowRoot.getElementById('confirm');
-    this._popup?.onConfirmClose();
-    ++this._confirmEpoch;
-    for(const raf of this._confirmOpenRAF)cancelAnimationFrame(raf);
-    this._confirmOpenRAF=[];
-    if(overlay.hidden){this._surface?.close('confirm');return;}
-    clearTimeout(this._v45ConfirmTimer);
-    overlay.classList.remove('v43-visible');
-    this._surface?.close('confirm');
-    this._v45ConfirmTimer=setTimeout(()=>{
-      if(!overlay.classList.contains('v43-visible')){
-        overlay.hidden=true;delete overlay.dataset.index;
-        this._surface?.close('confirm');
-      }
-    },220);
+    const overlay=this.shadowRoot.getElementById('confirm'),intent=this._confirmIntent;
+    this._confirmIntent=null;
+    if(!overlay||overlay.hidden)return;
+    overlay.inert=true;
+    this._surface?.close('confirm',{presentation:{overlay,target:overlay.querySelector('.confirm-dialog'),anchor:null},done:()=>{overlay.hidden=true;overlay.classList.remove('v43-visible');this._popup?.onConfirmClose();}});
+    if(!this._surface?.activeNames().includes('device'))this._surface?.restoreFocus(()=>{
+      if(!intent||intent.user!==this._hass?.user?.id||intent.entry!==this._panelInfo?.config?.entry_id)return this.shadowRoot.getElementById('room-menu-toggle');
+      const room=this.rooms[this.findRoom(intent.room,intent.area)];
+      return [...this.shadowRoot.querySelectorAll('.v41-card[data-device]')].find(n=>n.dataset.vegaEntity===intent.entity&&n.dataset.vegaRoom===room?.name)||this.shadowRoot.getElementById('room-menu-toggle');
+    });
   }
 
   /* SỰ KIỆN CẢM ỨNG */
@@ -2019,6 +2021,8 @@ class VegaHomePanel extends HTMLElement {
     root.addEventListener(
       "click",
       event => {
+        if(event.target.closest?.('.app')?.inert)return;
+        if(event.target===root.getElementById('confirm')&&this._confirmIntent){this.closeConfirm();return;}
         const filterMenu=root.getElementById('device-filter-popover');
         const filterButton=root.getElementById('device-filter-toggle');
         if(filterButton?.contains(event.target)){
@@ -2089,30 +2093,7 @@ class VegaHomePanel extends HTMLElement {
         /* Confirm device power-off */
 
         if (button.id === "accept-off") {
-          const overlay =
-            root.getElementById("confirm");
-
-          const index = Number(
-            overlay.dataset.index
-          );
-
-          const device =
-            this.getDevice(index);
-
-          this.closeConfirm();
-
-          if (
-            device &&
-            !this.stateInfo(device).unavailable &&
-            this.stateInfo(device).on
-          ) {
-            if(!this._popup?.confirmPowerOff(device)){
-            const domain=device.entity_id.split('.')[0];
-            if(domain==='climate')void this.sendClimateToggle(device,'off');
-            else if(domain==='media_player')void this._hass?.callService('media_player','media_pause',{entity_id:device.entity_id});
-            else if(['switch','light','fan'].includes(domain))void this.sendService(device,'turn_off');
-          }
-          }
+          this.acceptConfirm();
 
           return;
         }
@@ -2168,6 +2149,15 @@ class VegaHomePanel extends HTMLElement {
 
     // Click/keyboard activation shares the same two-target contract.
     root.addEventListener('keydown',event=>{
+      const confirm=root.getElementById('confirm');
+      if(!confirm?.hidden&&this._confirmIntent){
+        if(event.key==='Escape'){event.preventDefault();event.stopPropagation();this.closeConfirm();return;}
+        if(event.key==='Tab'){
+          const buttons=[...confirm.querySelectorAll('button')],index=buttons.indexOf(root.activeElement);
+          if(index<0||(event.shiftKey?index===0:index===buttons.length-1)){event.preventDefault();buttons[event.shiftKey?buttons.length-1:0]?.focus();}
+          return;
+        }
+      }
       if(event.key!=='Enter'&&event.key!==' ')return;
       const card=event.target.closest?.('.v41-card[data-device]');
       if(!card||event.target.closest?.('button'))return;

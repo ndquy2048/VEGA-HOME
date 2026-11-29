@@ -1,5 +1,13 @@
 # VEGA HOME releases
 
+## 2.0.4 — Popup motion and rendering stability
+
+- Coordinate popup transitions and background blur through a shared visual lifecycle. Animate the card surface separately from the controls, with reduced-motion support.
+- Improve iOS direct dashboard blur transitions and isolate nested glass effects while the popup is open.
+- Keep brightness preview separate from Home Assistant acknowledgements and guard delayed commands, pointer cancellation and power-off confirmations.
+- Preserve the 60-second popup timeout, lock/background timing, device layouts and existing configuration.
+- Expand browser regression tests for transitions, held sliders and confirmation identity.
+
 ## 2.0.3 — Unified popup inactivity
 
 - Close all VEGA popups and context menus after 60 seconds without user interaction.

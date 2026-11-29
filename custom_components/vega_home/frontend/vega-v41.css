@@ -4,20 +4,23 @@
 :host .head-action#theme-toggle{color:#fff!important}
 :host .vega-modal-backdrop[hidden]{display:none!important}
 :host .vega-modal-backdrop{
-  position:fixed;inset:0;z-index:190;pointer-events:none;
+  position:fixed;inset:0;z-index:190;pointer-events:auto;
   background:var(--v452-backdrop-tint);
   -webkit-backdrop-filter:blur(var(--vega-modal-blur,18px));
   backdrop-filter:blur(var(--vega-modal-blur,18px));
-  opacity:0;transition:opacity 215ms cubic-bezier(.4,0,.2,1);
+  opacity:0;
   will-change:opacity;isolation:isolate;
 }
 /* iOS dimmers: one direct filter over the dashboard, no backdrop sampling.
    Keep the tint stationary and remove nested glass filters while obscured. */
 :host .app[data-modal-filter]{filter:blur(var(--vega-dashboard-blur,18px));}
-:host .app[data-modal-filter] *{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;}
+
+:host .app[data-modal-material="flat"]{--vega-home-glass-override:none;}
 :host .vega-modal-backdrop[data-mode="dashboard"]{
   -webkit-backdrop-filter:none;backdrop-filter:none;will-change:auto;
 }
+:host .vega-transition-face{position:fixed;z-index:201;box-sizing:border-box;pointer-events:none;overflow:hidden;}
+:host .vega-transition-glyph{position:absolute;display:block;pointer-events:none;mask-size:contain;mask-repeat:no-repeat;mask-position:center;-webkit-mask-size:contain;-webkit-mask-repeat:no-repeat;-webkit-mask-position:center;}
 /* One stationary shared blur surface for all modal types. */
 :host .vega-modal-backdrop.is-visible{opacity:1}
 :host .am-overlay,
@@ -63,28 +66,6 @@
 :host .tabs{box-shadow:0 7px 25px #0002!important;}
 :host .tab,
 :host .room{border:0!important;}
-:host .am-dialog{
-  transform-origin:center center!important;
-  transform:translate(var(--v43-origin-x,0px),var(--v43-origin-y,0px))
-    scale(var(--v43-origin-sx,.82),var(--v43-origin-sy,.82))!important;
-  opacity:.35!important;
-  transition:transform 430ms cubic-bezier(.23,.78,.19,1),opacity 340ms ease!important;
-}
-:host .am-overlay.am-visible .am-dialog{
-  transform:translate(0,0) scale(1)!important;opacity:1!important;
-}
-:host .confirm-dialog{
-  transform-origin:center center;
-  transform:translate(var(--v43-origin-x,0px),var(--v43-origin-y,0px))
-    scale(var(--v43-origin-sx,.82),var(--v43-origin-sy,.82));
-  opacity:.25;
-}
-:host .confirm-overlay.v43-visible .confirm-dialog{transform:translate(0,0) scale(1);opacity:1}
-@media (prefers-reduced-motion:reduce) {:host .am-dialog,
-:host .confirm-dialog{transition:none!important;}
-}
-:host .am-dialog.v43-prep,
-:host .confirm-dialog.v43-prep{transition:none!important;}
 :host .tabs .tab{flex:1 1 0!important;min-width:0!important;width:auto!important;font-size:clamp(11px,1.6vw,15px)!important;}
 :host .content{position:relative;}
 
@@ -103,8 +84,8 @@
 :host([data-theme="light"]){--v452-glass:var(--v43-glass-light);--vega-scroll-thumb:rgba(26,33,42,.84);}
 :host .am-dialog{
   background:var(--v452-glass)!important;
-  -webkit-backdrop-filter:var(--v43-glass-blur)!important;
-  backdrop-filter:var(--v43-glass-blur)!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
   color:var(--v452-dialog-ink,var(--v452-ink))!important;
 }
 :host{
@@ -128,8 +109,8 @@
 :host .confirm-dialog{
   background:var(--vega-confirm-surface)!important;
   color:var(--vega-confirm-heading)!important;
-  -webkit-backdrop-filter:var(--v43-glass-blur)!important;
-  backdrop-filter:var(--v43-glass-blur)!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
   box-shadow:0 18px 48px #0005,inset 0 1px #ffffff1c!important;
 }
 :host .confirm-dialog strong,
@@ -150,18 +131,9 @@
   background:var(--vega-confirm-danger-bg)!important;
   color:var(--vega-confirm-danger-ink)!important;
 }
-:host .am-overlay,
-:host .confirm-overlay{
-  transition:opacity 215ms cubic-bezier(.4,0,.2,1)!important;
-}
-:host .confirm-overlay{opacity:0;pointer-events:none;}
 :host .confirm-overlay.v43-visible{opacity:1;pointer-events:auto;}
 :host .rooms .room .ico{border-radius:50%!important}
 :host .action-card .action-icon{border-radius:50%!important}
-:host .confirm-overlay{
-  transition:opacity 215ms cubic-bezier(.4,0,.2,1)!important;
-}
-:host .confirm-dialog{transition:transform 205ms cubic-bezier(.22,.9,.25,1),opacity 195ms ease}
 @media(prefers-reduced-motion:reduce){:host .confirm-dialog{transition:none!important}
 }
 /* : a single real native scrollport; its thin scrollbar extends to
@@ -233,8 +205,8 @@
   border:0!important;border-radius:calc(var(--vega-tile,188px) * .095)!important;
   background:var(--vega-card-shade)!important;
   box-shadow:none!important;
-  backdrop-filter:blur(15px) saturate(.92)!important;
-  -webkit-backdrop-filter:blur(15px) saturate(.92)!important;
+  backdrop-filter:var(--vega-home-glass-override,blur(15px) saturate(.92))!important;
+  -webkit-backdrop-filter:var(--vega-home-glass-override,blur(15px) saturate(.92))!important;
   color:white!important;cursor:pointer;text-align:left;
   -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
   transition:background-color 180ms ease;
