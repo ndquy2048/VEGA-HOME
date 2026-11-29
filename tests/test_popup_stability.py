@@ -354,27 +354,82 @@ class BrowserPopupTests(unittest.TestCase):
             with self.subTest(engine=engine):
                 ctx,page,errors=self.fixture(engine,touch=True,ios=True)
                 try:
-                    page.evaluate('vegaFixture.open("color")')
-                    def sample():
-                        return page.evaluate("""async()=>{const r=vegaFixture.root,app=r.querySelector('.app');
-                            const animations=r.getAnimations().filter(a=>a.effect?.target===app||a.effect?.target?.classList.contains('vega-modal-backdrop')||a.effect?.target?.classList.contains('vega-transition-face')||a.effect?.target?.classList.contains('ap-overlay'));
-                            await Promise.all(animations.map(a=>a.ready));animations.forEach(a=>a.pause());
-                            const results=[];for(const fraction of [0,.25,.5,.75,1]){animations.forEach(a=>a.currentTime=a.effect.getTiming().duration*fraction);await new Promise(requestAnimationFrame);
-                            const face=r.querySelector('.vega-transition-face');const rect=face?.getBoundingClientRect();results.push({radius:parseFloat(getComputedStyle(app).filter.slice(5)),rect:rect?[rect.x,rect.y,rect.width,rect.height]:null,transform:getComputedStyle(r.querySelector('.ap-dialog')).transform});}
-                            animations.forEach(a=>a.finish());return results;}""")
-                    opening=sample();self.settled(page)
+                    # The seek experiment must not race the production watchdog.
+                    # Save native RAF before freezing the JavaScript clock.
+                    page.evaluate('()=>{window.__vegaNativeRAF=requestAnimationFrame.bind(window);window.__vegaNativeTimeout=setTimeout.bind(window);window.__vegaNativeClearTimeout=clearTimeout.bind(window)}')
+                    page.clock.install()
+                    page.clock.pause_at(page.evaluate('Date.now()+1000'))
+                    def sample(opening):
+                        return page.evaluate("""async opening=>{
+                            const r=vegaFixture.root,app=r.querySelector('.app');
+                            const animations=[],original=Element.prototype.animate;
+                            Element.prototype.animate=function(...args){const a=original.apply(this,args);animations.push(a);return a;};
+                            try{if(opening)vegaFixture.open('color');else vegaFixture.popup.close();}
+                            finally{Element.prototype.animate=original;}
+                            if(!animations.length)throw Error('No Surface animations captured');
+                            try{
+                                // Pause every handle before yielding, then await pause readiness.
+                                animations.forEach(a=>a.pause());
+                                let guard;
+                                try{await Promise.race([Promise.all(animations.map(a=>a.ready)),new Promise((_,reject)=>{guard=window.__vegaNativeTimeout(()=>reject(Error('Timed out awaiting animation pause readiness')),3000);})]);}
+                                finally{window.__vegaNativeClearTimeout(guard);}
+                                const results=[];
+                                for(const fraction of [0,.25,.5,.75,1]){
+                                    animations.forEach(a=>a.currentTime=a.effect.getTiming().duration*fraction);
+                                    await new Promise(window.__vegaNativeRAF);
+                                    const face=r.querySelector('.vega-transition-face'),rect=face?.getBoundingClientRect();
+                                    results.push({radius:parseFloat(getComputedStyle(app).filter.slice(5)),rect:rect?[rect.x,rect.y,rect.width,rect.height]:null,transform:getComputedStyle(r.querySelector('.ap-dialog')).transform,active:vegaFixture.panel._surface.isAnimating(),times:animations.map(a=>a.currentTime),states:animations.map(a=>a.playState)});
+                                }
+                                return results;
+                            }finally{animations.forEach(a=>a.finish());}
+                        }""",opening)
+                    opening=sample(True);self.settled(page)
                     self.assertAlmostEqual(opening[0]['radius'],0,delta=.05)
                     self.assertAlmostEqual(opening[-1]['radius'],18,delta=.05)
                     self.assertTrue(0<opening[1]['radius']<opening[2]['radius']<18,opening)
                     self.assertTrue(all(v['transform']=='none' for v in opening),opening)
-                    self.assertIsNotNone(opening[0]['rect'],opening)
-                    page.evaluate('vegaFixture.popup.close()')
-                    closing=sample();self.settled(page)
+                    self.assertTrue(all(v['rect'] is not None and v['active'] for v in opening),opening)
+                    self.assertNotEqual(opening[0]['rect'],opening[-1]['rect'],opening)
+                    closing=sample(False);self.settled(page)
                     self.assertAlmostEqual(closing[0]['radius'],18,delta=.05)
                     self.assertAlmostEqual(closing[-1]['radius'],0,delta=.05)
                     self.assertTrue(18>closing[1]['radius']>closing[2]['radius']>0,closing)
+                    self.assertTrue(all(v['rect'] is not None and v['active'] for v in closing),closing)
+                    self.assertNotEqual(closing[0]['rect'],closing[-1]['rect'],closing)
                     self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasModal()'))
                     self.assertEqual(0,page.evaluate('vegaFixture.root.querySelectorAll(".vega-transition-face").length'))
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_direct_blur_natural_motion(self):
+        """M01: independently observe native frames without pausing or seeking."""
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine,touch=True,ios=True)
+                try:
+                    for opening in (True,False):
+                        frames=page.evaluate("""async opening=>{
+                            const r=vegaFixture.root,app=r.querySelector('.app'),surface=vegaFixture.panel._surface;
+                            const start=performance.now(),frames=[];
+                            const read=()=>({ms:performance.now()-start,radius:parseFloat(getComputedStyle(app).filter.slice(5))||0,face:!!r.querySelector('.vega-transition-face'),active:surface.isAnimating()});
+                            frames.push(read()); // Stable baseline, not an unpainted synchronous style.
+                            if(opening)vegaFixture.open('color');else vegaFixture.popup.close();
+                            do{
+                                await new Promise(requestAnimationFrame);
+                                frames.push(read());
+                                if(!surface.isAnimating())break;
+                            }while(performance.now()-start<3000);
+                            return frames;
+                        }""",opening)
+                        self.assertFalse(frames[-1]['active'],frames)
+                        self.assertAlmostEqual(frames[-1]['radius'],18 if opening else 0,delta=.05)
+                        middle=[f for f in frames if .5<f['radius']<17.5]
+                        self.assertGreaterEqual(len({round(f['radius'],1) for f in middle}),2,frames)
+                        self.assertTrue(all(f['face'] and f['active'] for f in middle),frames)
+                        values=[f['radius'] for f in frames]
+                        self.assertTrue(all((b-a if opening else a-b)>=-.25 for a,b in zip(values,values[1:])),frames)
+                        self.assertFalse(frames[-1]['face'],frames)
+                    self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasModal()'))
                     self.assertFalse(errors,errors)
                 finally:ctx.close()
 
