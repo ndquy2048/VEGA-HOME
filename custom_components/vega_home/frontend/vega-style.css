@@ -11,7 +11,8 @@
   overflow: hidden;
   background: #b9cbd5;
 }
-:host .app > .vega-wallpaper-plane {
+:host .app > .vega-wallpaper-plane,
+:host .app > .vega-wallpaper-cover > .vega-wallpaper-blur {
   content: "";
   position: absolute;
   inset: -35px;
@@ -25,7 +26,17 @@
   filter: none;
   pointer-events: none;
 }
-:host .app::after {
+/* Same image crop and theme as Home; an opaque backing prevents transparent
+   blur fringes from exposing the dashboard at a fully covered handoff. */
+:host .app > .vega-wallpaper-cover {
+  position:absolute;inset:0;z-index:180;overflow:hidden;pointer-events:none;
+  background:#b9cbd5;opacity:0;isolation:isolate;
+}
+:host([data-theme="dark"]) .app > .vega-wallpaper-cover {background:#151f2b;}
+:host .app > .vega-wallpaper-cover > .vega-wallpaper-blur {
+  z-index:0;filter:blur(var(--vega-cover-radius,18px));
+}
+:host .app::after, :host .app > .vega-wallpaper-cover::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -33,6 +44,7 @@
   background: linear-gradient(168deg,rgba(255,255,255,.06),rgba(255,255,255,.02) 62%,rgba(255,255,255,0));
   pointer-events: none;
 }
+:host .app > .vega-wallpaper-cover::after {z-index:1;}
 :host .side, :host .main { position: relative; z-index: 1; }
 :host([data-theme="light"]) .app {
   background: #b9cbd5;
@@ -90,7 +102,8 @@
 :host([data-theme="light"]) .empty-tab small {color:#e7edf2}
 :host([data-theme="light"]) .foot {color:rgba(255,255,255,.83)}
 :host([data-theme="dark"]) .app {background:#151f2b}
-:host([data-theme="dark"]) .app::after {
+:host([data-theme="dark"]) .app::after,
+:host([data-theme="dark"]) .app > .vega-wallpaper-cover::after {
   background:linear-gradient(160deg,rgba(9,20,33,.67),rgba(17,21,29,.70) 65%,rgba(42,35,31,.66));
 }
 :host([data-theme="dark"]) .side {

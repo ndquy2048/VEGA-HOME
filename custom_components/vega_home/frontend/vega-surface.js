@@ -93,15 +93,26 @@ export function installVegaSurface(panel) {
     if(!plane){plane=document.createElement('div');plane.className='vega-wallpaper-plane';plane.setAttribute('aria-hidden','true');home.prepend(plane);}
     return plane;
   }
-  wallpaper();
-  const pausedHome=new Set(),homeOpacity=new Map();
-  const homeLayers=()=>[...(app()?.children||[])].filter(n=>!n.classList.contains('vega-wallpaper-plane'));
+  // Persistent, opaque wallpaper cover. Keep its blur radius fixed while
+  // visible; fading this layer does not change the backdrop root of any tile.
+  function wallpaperCover(){
+    const home=app();if(!home)return null;
+    wallpaper();
+    let cover=home.querySelector(':scope > .vega-wallpaper-cover');
+    if(!cover){
+      cover=document.createElement('div');cover.className='vega-wallpaper-cover';cover.setAttribute('aria-hidden','true');
+      const image=document.createElement('div');image.className='vega-wallpaper-blur';cover.append(image);home.append(cover);
+    }
+    return cover;
+  }
+  wallpaperCover();
+  const pausedHome=new Set();
+  const homeLayers=()=>[...(app()?.children||[])].filter(n=>!n.matches('.vega-wallpaper-plane,.vega-wallpaper-cover'));
   function suspendHome(){
     const home=app();if(!home)return;
     // Pause both CSS animations and WAAPI fan coast; do not cancel the
     // device's state machine or pause any animation inside the active popup.
     for(const node of homeLayers()){
-      if(!homeOpacity.has(node))homeOpacity.set(node,getComputedStyle(node).opacity);
       for(const a of node.getAnimations?.({subtree:true})||[]){if(a.playState==='running'){pausedHome.add(a);a.pause();}}
     }
     home.setAttribute('data-dashboard-suspended','');
@@ -109,10 +120,10 @@ export function installVegaSurface(panel) {
   function resumeHome(){
     const home=app();home?.removeAttribute('data-dashboard-obscured');home?.removeAttribute('data-dashboard-suspended');
     for(const a of pausedHome)if(a.effect?.target?.isConnected&&a.playState==='paused')try{a.play();}catch(_){}
-    pausedHome.clear();homeOpacity.clear();
+    pausedHome.clear();
   }
   function clearDashboardBlur(){
-    wallpaper()?.style.removeProperty('filter');
+    const cover=wallpaperCover();if(cover)cover.style.opacity='0';
     app()?.removeAttribute('data-dashboard-obscured');
     backdrop.removeAttribute('data-mode');resumeHome();
   }
@@ -133,12 +144,19 @@ export function installVegaSurface(panel) {
     if(!node?.isConnected)return null;
     const r=node.getBoundingClientRect(),s=getComputedStyle(node);
     if(!r.width||!r.height)return null;
-    // Device on-cards use a near-white gradient. Use its leading color for
-    // the continuously interpolated surface, not a discrete image animation.
-    const bg=s.backgroundImage==='none'?s.backgroundColor:(s.backgroundImage.match(/rgba?\([^)]*\)/)?.[0]||s.backgroundColor);
-    return {left:r.left,top:r.top,width:r.width,height:r.height,borderRadius:s.borderRadius,backgroundColor:bg,border:s.border,boxShadow:s.boxShadow};
+    return {left:r.left,top:r.top,width:r.width,height:r.height,...readMaterial(s)};
   }
-  const shapeStyle=({left,top,width,height,borderRadius,backgroundColor,boxShadow,border})=>({left:`${left}px`,top:`${top}px`,width:`${width}px`,height:`${height}px`,borderRadius,backgroundColor,boxShadow,border});
+  function readMaterial(s){
+    return {borderRadius:s.borderRadius,backgroundColor:s.backgroundColor,backgroundImage:s.backgroundImage,
+      backgroundSize:s.backgroundSize,backgroundPosition:s.backgroundPosition,backgroundRepeat:s.backgroundRepeat,
+      glass:s.backdropFilter||s.webkitBackdropFilter||'none',border:s.border,boxShadow:s.boxShadow};
+  }
+  const shapeStyle=({left,top,width,height,borderRadius,boxShadow,border})=>({left:`${left}px`,top:`${top}px`,width:`${width}px`,height:`${height}px`,borderRadius,boxShadow,border});
+  function paintMaterial(node,paint){
+    Object.assign(node.style,{backgroundColor:paint.backgroundColor,backgroundImage:paint.backgroundImage,
+      backgroundSize:paint.backgroundSize,backgroundPosition:paint.backgroundPosition,backgroundRepeat:paint.backgroundRepeat,
+      backdropFilter:paint.glass,webkitBackdropFilter:paint.glass});
+  }
   function visible(node){
     if(!node?.isConnected)return false;
     const r=node.getBoundingClientRect();if(!r.width||!r.height||r.left<0||r.top<0||r.right>innerWidth||r.bottom>innerHeight)return false;
@@ -159,10 +177,18 @@ export function installVegaSurface(panel) {
     stage.style.zIndex=String((Number(getComputedStyle(overlay).zIndex)||200)-1);
     for(const key of ['tile','row','pad','icon','glyph','title','status','temp'])stage.style.setProperty('--vega-'+key,css.getPropertyValue('--vega-'+key));
     const lease={node,slot,stage,original,overlay,target:null,from,to,style:node.getAttribute('style'),inert:node.inert,aria:node.getAttribute('aria-hidden'),observer:null};
+    // Two paint contributions inside the SAME card, not cloned cards. Preserve
+    // the complete source gradient and glass at lift/return. The local glass
+    // contribution fades out while the popup material takes over.
+    const sourcePaint=document.createElement('div'),targetPaint=document.createElement('div');
+    sourcePaint.className='vega-morph-material';targetPaint.className='vega-morph-material';
+    sourcePaint.setAttribute('aria-hidden','true');targetPaint.setAttribute('aria-hidden','true');
+    paintMaterial(sourcePaint,from);paintMaterial(targetPaint,to);targetPaint.style.opacity='0';
+    lease.sourcePaint=sourcePaint;lease.targetPaint=targetPaint;
     original.className='vega-morph-original';
     Object.assign(original.style,{width:`${from.width}px`,height:`${from.height}px`,padding:css.padding,flexDirection:css.flexDirection,alignItems:css.alignItems,justifyContent:css.justifyContent,gap:css.gap,color:css.color});
     node.before(slot);stage.append(node);root.append(stage);
-    while(node.firstChild)original.append(node.firstChild);node.append(original);
+    while(node.firstChild)original.append(node.firstChild);node.append(sourcePaint,targetPaint,original);
     node.classList.add('vega-morph-card');node.inert=true;node.setAttribute('aria-hidden','true');
     Object.assign(node.style,shapeStyle(from));leases.set(overlay,lease);
     bindTarget(lease,target,to);
@@ -176,7 +202,7 @@ export function installVegaSurface(panel) {
     }
     lease.target?.classList.remove('vega-morph-target');lease.observer?.disconnect();
     const painted=measured||snapshot(target);if(!painted)return false;
-    lease.to=painted;lease.target=target;target.classList.add('vega-morph-target');
+    lease.to=painted;paintMaterial(lease.targetPaint,painted);lease.target=target;target.classList.add('vega-morph-target');
     if(typeof ResizeObserver==='function'){
       lease.observer=new ResizeObserver(()=>{if(!motion&&leases.get(lease.overlay)===lease)refreshPresentation(lease.overlay,lease.target,true);});
       lease.observer.observe(target);
@@ -199,6 +225,10 @@ export function installVegaSurface(panel) {
     leases.delete(lease.overlay);lease.observer?.disconnect();lease.target?.classList.remove('vega-morph-target');lease.returnTile?.classList.remove('vega-morph-destination');
     const {node,slot,stage,original}=lease;
     while(original.firstChild)node.insertBefore(original.firstChild,original);original.remove();
+    lease.sourcePaint.remove();lease.targetPaint.remove();
+    // Suppress only the tile material transition at the synchronous handoff.
+    // Do not disable functional transitions of its descendants.
+    node.classList.add('vega-morph-handoff');
     node.classList.remove('vega-morph-card');node.inert=lease.inert;
     if(lease.aria===null)node.removeAttribute('aria-hidden');else node.setAttribute('aria-hidden',lease.aria);
     if(lease.style===null)node.removeAttribute('style');else node.setAttribute('style',lease.style);
@@ -206,35 +236,55 @@ export function installVegaSurface(panel) {
     // into a different room or replace an unrelated card at the same index.
     if(slot.isConnected&&app()?.contains(slot))slot.replaceWith(node);else node.remove();
     stage.remove();
+    if(node.isConnected)getComputedStyle(node).backgroundColor;
+    node.classList.remove('vega-morph-handoff');
   }
   function returnNode(lease,anchor){
     if(anchor===lease.node&&lease.slot.isConnected&&visible(lease.slot)){
-      const r=lease.slot.getBoundingClientRect();return {...lease.from,left:r.left,top:r.top,width:r.width,height:r.height};
+      const r=lease.slot.getBoundingClientRect();
+      let material=lease.from;
+      if(panel.prepareMorphReturn?.(lease.node)){
+        // Measure original material in its ordinary CSS role, not the
+        // transparent lifted shell. Synchronous; the cover is still above
+        // Home and the same original node is restored before the next paint.
+        const node=lease.node,style=node.getAttribute('style');
+        node.classList.add('vega-morph-handoff');node.classList.remove('vega-morph-card');
+        if(lease.style===null)node.removeAttribute('style');else node.setAttribute('style',lease.style);
+        material=readMaterial(getComputedStyle(node));
+        node.classList.add('vega-morph-card');
+        if(style===null)node.removeAttribute('style');else node.setAttribute('style',style);
+        node.classList.remove('vega-morph-handoff');
+      }
+      return {...material,left:r.left,top:r.top,width:r.width,height:r.height};
     }
     if(anchor!==lease.node&&visible(anchor)){const painted=snapshot(anchor);if(painted){lease.returnTile=anchor;anchor.classList.add('vega-morph-destination');}return painted;}
     return null;
   }
   // Read current composited values BEFORE cancelling the previous group.
   function interrupt(nextOverlay=null){
-    const old=motion,plane=wallpaper();
-    const start={opacity:backdrop.hidden?0:Number(getComputedStyle(backdrop).opacity),radius:plane?Number(getComputedStyle(plane).filter.match(/blur\(([-.\d]+)px\)/)?.[1]||0):0,
-      layers:new Map(homeLayers().map(n=>[n,Number(getComputedStyle(n).opacity)])),overlay:old?.overlay,overlayOpacity:old?.overlay?Number(getComputedStyle(old.overlay).opacity):null,
-      node:old?.lease?.node,shape:snapshot(old?.lease?.node),originalOpacity:old?.lease?Number(getComputedStyle(old.lease.original).opacity):null};
+    const old=motion,cover=wallpaperCover();
+    const start={opacity:backdrop.hidden?0:Number(getComputedStyle(backdrop).opacity),cover:cover?Number(getComputedStyle(cover).opacity):0,
+      overlay:old?.overlay,overlayOpacity:old?.overlay?Number(getComputedStyle(old.overlay).opacity):null,
+      node:old?.lease?.node,shape:snapshot(old?.lease?.node),originalOpacity:old?.lease?Number(getComputedStyle(old.lease.original).opacity):null,
+      sourceOpacity:old?.lease?Number(getComputedStyle(old.lease.sourcePaint).opacity):null,
+      targetOpacity:old?.lease?Number(getComputedStyle(old.lease.targetPaint).opacity):null};
     if(old){motion=null;clearTimeout(old.watchdog);for(const a of old.animations)a.cancel();if(old.overlay!==nextOverlay)old.cleanup?.(true);}
     return start;
   }
   function setProfile(p){
     profile=p;backdrop.style.setProperty('--vega-modal-blur',`${p.blur}px`);
-    if(p.wallpaper)backdrop.dataset.mode='wallpaper';else backdrop.removeAttribute('data-mode');
+    if(p.wallpaper){backdrop.dataset.mode='wallpaper';wallpaperCover()?.style.setProperty('--vega-cover-radius',`${p.blur}px`);}else backdrop.removeAttribute('data-mode');
   }
   // Keep the real controls INSIDE the traveling card. The control layout is
-  // never scaled; translate its center with the shell and clip any excess.
+  // never scaled; translate its center with the shell and use signed insets.
+  // Both axes interpolate linearly with the shell even when a side crosses
+  // the final target size (the old max(0, inset) endpoints did not).
   // In particular a brightness fill must not appear at the destination while
   // the card is still traveling from the grid.
   function controlFrame(face,final){
     const dx=face.left+face.width/2-final.left-final.width/2;
     const dy=face.top+face.height/2-final.top-final.height/2;
-    const x=Math.max(0,(final.width-face.width)/2),y=Math.max(0,(final.height-face.height)/2);
+    const x=(final.width-face.width)/2,y=(final.height-face.height)/2;
     return {transform:`translate(${dx}px,${dy}px)`,clipPath:`inset(${y}px ${x}px round ${face.borderRadius})`};
   }
   function transition(opening,{presentation=null,instant=false,done=null,keepBackdrop=false,owner=null}={}){
@@ -244,7 +294,7 @@ export function installVegaSurface(panel) {
     if(opening&&item&&(!profile||first))setProfile({blur:item.blur,wallpaper:['device','media','confirm'].includes(owner)});
     if(!profile)return;
     backdrop.hidden=false;
-    const home=app(),plane=wallpaper(),endRadius=opening||keepBackdrop?profile.blur:0,endOpacity=opening||keepBackdrop?1:0;
+    const home=app(),cover=wallpaperCover(),endOpacity=opening||keepBackdrop?1:0;
     const duration=instant||reduce()?0:presentation?(keepBackdrop?180:opening?400:340):235;
     const easing='cubic-bezier(.25,.1,.25,1)';
     const animations=[],group={animations,lease:null,cleanup:null,watchdog:0,owner,finish:null};motion=group;
@@ -253,18 +303,20 @@ export function installVegaSurface(panel) {
       const a=node.animate(frames,{duration,easing,fill:'both',...options});animations.push(a);
     }
     backdrop.classList.toggle('is-visible',opening||keepBackdrop);
-    if(profile.wallpaper&&plane&&home){
-      suspendHome();home.removeAttribute('data-dashboard-obscured');
-      plane.style.filter=`blur(${endRadius}px)`;
-      if(start.radius!==endRadius)animate(plane,[{filter:`blur(${start.radius}px)`},{filter:`blur(${endRadius}px)`}]);
-      // The same clock/easing drives the wallpaper, all dashboard content,
-      // and the original card. Keep only wallpaper visible once settled.
-      for(const node of homeLayers()){
-        const end=opening||keepBackdrop?0:Number(homeOpacity.get(node)??1);
-        const begin=start.layers.get(node)??(first?Number(homeOpacity.get(node)??1):0);
-        if(begin!==end)animate(node,[{opacity:begin},{opacity:end}]);
-        else if(end===0)animate(node,[{opacity:0},{opacity:0}]);
+    if(profile.wallpaper&&cover&&home){
+      suspendHome();
+      // Reveal Home beneath an opaque cover before closing. Its opacity and
+      // glass rules never change. Hide it only after the cover is fully opaque.
+      // State updates deferred while a device was open must be prepared
+      // behind the fully opaque cover, not at the visible end of closing.
+      if(!opening&&!keepBackdrop&&start.cover>=.999&&panel.updateStates){
+        home.setAttribute('data-dashboard-preparing','');
+        try{panel.updateStates({underCover:true});home.getBoundingClientRect();}
+        finally{home.removeAttribute('data-dashboard-preparing');}
       }
+      home.removeAttribute('data-dashboard-obscured');
+      cover.style.opacity=String(endOpacity);
+      if(start.cover!==endOpacity)animate(cover,[{opacity:start.cover},{opacity:endOpacity}]);
     }
     if(start.opacity!==endOpacity)animate(backdrop,[{opacity:start.opacity},{opacity:endOpacity}]);
     if(presentation){
@@ -280,9 +332,18 @@ export function installVegaSurface(panel) {
         const to=opening?lease.to:returnNode(lease,anchor);
         const previousOpacity=start.overlay===overlay?start.overlayOpacity:null;
         if(from&&to){
-          Object.assign(lease.node.style,shapeStyle(to));animate(lease.node,[shapeStyle(from),shapeStyle(to)]);
+          const beginShape=shapeStyle(from),endShape=shapeStyle(to);
+          Object.assign(lease.node.style,endShape);
+          const changed=Object.keys(endShape).filter(key=>beginShape[key]!==endShape[key]);
+          if(changed.length)animate(lease.node,[Object.fromEntries(changed.map(k=>[k,beginShape[k]])),Object.fromEntries(changed.map(k=>[k,endShape[k]]))]);
           const controls=lease.target,final=lease.to;
           if(controls?.isConnected&&final)animate(controls,[controlFrame(from,final),controlFrame(to,final)]);
+          if(!opening)paintMaterial(lease.sourcePaint,to);
+          const fromSource=start.node===lease.node&&start.sourceOpacity!==null?start.sourceOpacity:opening?1:0;
+          const fromTarget=start.node===lease.node&&start.targetOpacity!==null?start.targetOpacity:opening?0:1;
+          lease.sourcePaint.style.opacity=opening?'0':'1';lease.targetPaint.style.opacity=opening?'1':'0';
+          animate(lease.sourcePaint,[{opacity:fromSource},{opacity:opening?0:1}]);
+          animate(lease.targetPaint,[{opacity:fromTarget},{opacity:opening?1:0}]);
           const contentStart=start.node===lease.node&&start.originalOpacity!==null?start.originalOpacity:opening?1:0;
           const contentEnd=opening?0:1;
           if(!opening)Object.assign(lease.original.style,{width:`${to.width}px`,height:`${to.height}px`});
@@ -342,7 +403,7 @@ export function installVegaSurface(panel) {
     if(active.size){
       if(presentation&&wasTop&&!instant){transition(false,{presentation,done,keepBackdrop:true,owner:id});syncInert();return;}
       if(presentation){
-        if(motion?.overlay===presentation.overlay){interrupt();++epoch;backdrop.classList.add('is-visible');if(profile?.wallpaper){wallpaper().style.filter=`blur(${profile.blur}px)`;app()?.setAttribute('data-dashboard-obscured','');}}
+        if(motion?.overlay===presentation.overlay){interrupt();++epoch;backdrop.classList.add('is-visible');if(profile?.wallpaper){wallpaperCover().style.opacity='1';app()?.setAttribute('data-dashboard-obscured','');}}
         release(leases.get(presentation.overlay));
         presentation.overlay.hidden=true;presentation.overlay.inert=true;
       }
@@ -373,7 +434,7 @@ export function installVegaSurface(panel) {
   const motionPreference=window.matchMedia?.('(prefers-reduced-motion: reduce)');
   window.addEventListener('resize',settle);document.addEventListener('visibilitychange',visibility);
   motionPreference?.addEventListener?.('change',settle);
-  function destroy(){disposed=true;for(const r of sheets.values())r.cancel?.();sheets.clear();window.removeEventListener('keydown',escapeDuringMotion,true);window.removeEventListener('resize',settle);document.removeEventListener('visibilitychange',visibility);motionPreference?.removeEventListener?.('change',settle);++epoch;interrupt();for(const lease of [...leases.values()])release(lease);active.clear();transient.clear();clearTimeout(idleTimer);++idleEpoch;for(const type of activityEvents)root.removeEventListener(type,activity,{capture:true});clearDashboardBlur();backdrop.hidden=true;backdrop.remove();syncInert();if(panel._surface===api)panel._surface=null;}
+  function destroy(){disposed=true;for(const r of sheets.values())r.cancel?.();sheets.clear();window.removeEventListener('keydown',escapeDuringMotion,true);window.removeEventListener('resize',settle);document.removeEventListener('visibilitychange',visibility);motionPreference?.removeEventListener?.('change',settle);++epoch;interrupt();for(const lease of [...leases.values()])release(lease);active.clear();transient.clear();clearTimeout(idleTimer);++idleEpoch;for(const type of activityEvents)root.removeEventListener(type,activity,{capture:true});clearDashboardBlur();app()?.querySelector(':scope > .vega-wallpaper-cover')?.remove();backdrop.hidden=true;backdrop.remove();syncInert();if(panel._surface===api)panel._surface=null;}
   const api={open,close,track,untrack,hasPopup,hasModal,armPopupIdle,destroy,restoreFocus,syncInert,registerStylesheet,awaitStyles,releaseStylesheet,refreshPresentation,anchorSlot:node=>[...leases.values()].find(l=>l.node===node)?.slot||null,isAnimating:()=>!!motion,settleMotion:settle,activeNames:()=>[...active.keys()]};
   return api;
 }

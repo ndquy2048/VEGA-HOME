@@ -1,6 +1,6 @@
-import {installVegaWallpaper} from './vega-wallpaper.js?v=v210c1';
-import {installVegaNavigation} from './vega-navigation.js?v=v210c1';
-import {installVegaSystemMedia} from './vega-system-media.js?v=v210c1';
+import {installVegaWallpaper} from './vega-wallpaper.js?v=v211c1';
+import {installVegaNavigation} from './vega-navigation.js?v=v211c1';
+import {installVegaSystemMedia} from './vega-system-media.js?v=v211c1';
 /* VEGA HOME: responsive tiles and appearance/startup settings. */
 export function installVegaAppearance(panel) {
   const root=panel.shadowRoot;

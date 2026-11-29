@@ -1,5 +1,13 @@
 # VEGA HOME releases
 
+## 2.1.1 — Stable wallpaper and card compositing
+
+- Render wallpaper blur on a persistent, fixed-radius cover and animate only its opacity, keeping dashboard glass materials stable throughout popup transitions.
+- Preserve the original card and its complete glass/gradient material when expanding and returning. Prepare changed device states before revealing Home.
+- Align the clipping of binary and brightness-only controls with the moving card and avoid unnecessary geometry animations.
+- Retain synchronized motion, background animation suspension, all device controls, and the 60-second popup inactivity/automatic lock coordination.
+- Extend browser regression coverage for wallpaper edges, card material continuity, clipping and state changes during popup use.
+
 ## 2.1.0 — Original-card morph and wallpaper isolation
 
 - The selected device card itself expands into the device or media control surface and returns to its grid slot. A non-interactive slot preserves layout; existing popup controls and service handlers remain in place.

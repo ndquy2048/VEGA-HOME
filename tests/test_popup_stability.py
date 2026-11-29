@@ -1,12 +1,15 @@
 """Browser regression: blurred backdrop, stable brightness fill, queued HA ACKs.
 
 Run from repository root:
+    python -m pip install playwright pillow
     python -m playwright install chromium webkit
     python tests/test_popup_stability.py
 """
 from __future__ import annotations
 
 import contextlib
+import io
+from PIL import Image, ImageChops, ImageStat
 import http.server
 import os
 import re
@@ -32,8 +35,10 @@ STRICT_NATURAL_MOTION = os.getenv('VEGA_STRICT_NATURAL_MOTION') == '1'
 
 
 def natural_coverage(frames):
-    middle = [f for f in frames if .5 < f['radius'] < 17.5]
-    count = len({round(f['radius'], 1) for f in middle})
+    # visibility is the historical normalized 0..18 scale, not the
+    # CSS filter radius in 2.1.1. Retain original sample classifier.
+    middle = [f for f in frames if .5 < f['visibility'] < 17.5]
+    count = len({round(f['visibility'], 1) for f in middle})
     gap = max((b['ms'] - a['ms'] for a, b in zip(frames, frames[1:])), default=0)
     return count, gap
 
@@ -41,19 +46,19 @@ def natural_coverage(frames):
 class NaturalCoverageTests(unittest.TestCase):
     def test_sparse_ci_trace_is_not_evidence_of_a_snap(self):
         # Observed WebKit CI trace, not fabricated browser output.
-        frames = [{'ms':0, 'radius':0}, {'ms':61, 'radius':.207336}, {'ms':504, 'radius':18}]
+        frames = [{'ms':0, 'visibility':0}, {'ms':61, 'visibility':.207336}, {'ms':504, 'visibility':18}]
         count, gap = natural_coverage(frames)
         self.assertEqual((count, gap), (0, 443))
         self.assertGreater(gap, NATURAL_MAX_GAP_MS)
 
     def test_well_sampled_snap_is_not_inconclusive(self):
-        frames = [{'ms':t, 'radius':0 if t < 200 else 18} for t in range(0, 401, 20)]
+        frames = [{'ms':t, 'visibility':0 if t < 200 else 18} for t in range(0, 401, 20)]
         count, gap = natural_coverage(frames)
         self.assertEqual(count, 0)
         self.assertLessEqual(gap, NATURAL_MAX_GAP_MS)
 
     def test_intermediate_values_are_detected(self):
-        frames = [{'ms':t, 'radius':r} for t,r in [(0,0),(40,2),(80,7),(120,13),(160,18)]]
+        frames = [{'ms':t, 'visibility':r} for t,r in [(0,0),(40,2),(80,7),(120,13),(160,18)]]
         self.assertEqual(natural_coverage(frames), (3,40))
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -143,13 +148,13 @@ class BrowserPopupTests(unittest.TestCase):
                         page.evaluate('vegaFixture.open("color")');self.settled(page)
                         state=page.evaluate('''()=>{const r=vegaFixture.root,a=r.querySelector('.app'),card=r.querySelector('.vega-morph-card'),target=r.querySelector('.ap-dialog'),slot=r.querySelector('.vega-morph-slot');return {
                           same:card===originalCard,button:card.contains(originalButton),slots:r.querySelectorAll('.vega-morph-slot').length,faces:r.querySelectorAll('.vega-transition-face').length,
-                          backdrop:getComputedStyle(r.querySelector('.vega-modal-backdrop')).backdropFilter,wall:getComputedStyle(r.querySelector('.vega-wallpaper-plane')).filter,app:getComputedStyle(a).filter,
-                          layers:[...a.children].filter(n=>!n.matches('.vega-wallpaper-plane')).map(n=>[getComputedStyle(n).visibility,getComputedStyle(n).opacity]),
+                          backdrop:getComputedStyle(r.querySelector('.vega-modal-backdrop')).backdropFilter,wall:getComputedStyle(r.querySelector('.vega-wallpaper-blur')).filter,app:getComputedStyle(a).filter,
+                          layers:[...a.children].filter(n=>!n.matches('.vega-wallpaper-plane,.vega-wallpaper-cover')).map(n=>[getComputedStyle(n).visibility,getComputedStyle(n).opacity]),
                           rotor:getComputedStyle(window.rotor).animationPlayState,coast:window.coast.playState,coastTime:window.coast.currentTime,slot:slot.getBoundingClientRect().toJSON(),rect:card.getBoundingClientRect().toJSON(),target:target.getBoundingClientRect().toJSON(),targetColor:getComputedStyle(target).backgroundColor};}''')
                         self.assertTrue(state['same'] and state['button'],state)
                         self.assertEqual((state['slots'],state['faces']),(1,0))
                         self.assertEqual((state['backdrop'],state['wall'],state['app']),('none','blur(18px)','none'))
-                        self.assertTrue(all(x==['hidden','0'] for x in state['layers']),state)
+                        self.assertTrue(all(x==['hidden','1'] for x in state['layers']),state)
                         self.assertEqual((state['rotor'],state['coast']),('paused','paused'))
                         self.assertEqual(state['targetColor'],'rgba(0, 0, 0, 0)')
                         for edge in ('x','y','width','height'):
@@ -165,7 +170,7 @@ class BrowserPopupTests(unittest.TestCase):
                         self.assertEqual(0,page.evaluate('vegaFixture.root.querySelectorAll(".vega-morph-slot,.vega-morph-stage").length'))
                         self.assertEqual('running',page.evaluate('window.coast.playState'))
                         self.assertEqual('running',page.evaluate('getComputedStyle(window.rotor).animationPlayState'))
-                        self.assertEqual('none',page.evaluate('getComputedStyle(vegaFixture.root.querySelector(".vega-wallpaper-plane")).filter'))
+                        self.assertEqual('0',page.evaluate('getComputedStyle(vegaFixture.root.querySelector(".vega-wallpaper-cover")).opacity'))
                         self.assertFalse(errors,errors)
                     finally:ctx.close()
 
@@ -184,7 +189,7 @@ p._media=installVegaMedia(p);window.mediaCard=r.querySelector('.tiles .v41-card'
                     self.settled(page)
                     self.assertTrue(page.evaluate('mediaCard===vegaFixture.root.querySelector(".vega-morph-card")'))
                     self.assertEqual('rgba(0, 0, 0, 0)',page.evaluate('getComputedStyle(vegaFixture.root.querySelector(".am-dialog")).backgroundColor'))
-                    self.assertEqual('blur(16px)',page.evaluate('getComputedStyle(vegaFixture.root.querySelector(".vega-wallpaper-plane")).filter'))
+                    self.assertEqual('blur(16px)',page.evaluate('getComputedStyle(vegaFixture.root.querySelector(".vega-wallpaper-blur")).filter'))
                     page.evaluate('vegaFixture.root.querySelector(".vega-morph-slot").remove();vegaFixture.panel._media.close()');self.settled(page)
                     self.assertFalse(page.evaluate('mediaCard.isConnected'))
                     self.assertEqual(0,page.evaluate('vegaFixture.root.querySelectorAll(".vega-morph-slot,.vega-morph-stage").length'))
@@ -221,7 +226,7 @@ window.labels=()=>{
                         b=page.evaluate('vegaFixture.backdrop()')
                         self.assertEqual('none',b['blur'])
                         self.assertEqual('wallpaper',b['mode'])
-                        self.assertEqual('blur(18px)',page.evaluate('getComputedStyle(vegaFixture.root.querySelector(".vega-wallpaper-plane")).filter'))
+                        self.assertEqual('blur(18px)',page.evaluate('getComputedStyle(vegaFixture.root.querySelector(".vega-wallpaper-blur")).filter'))
                         overlay=page.locator('div#host').evaluate_handle('el=>el.shadowRoot.querySelector(".vega-modal-backdrop")')
                         background=[]
                         for v in (10,25,40,55,70,85,100):
@@ -275,7 +280,7 @@ window.labels=()=>{
                         state=page.evaluate('vegaFixture.backdrop()')
                         self.assertEqual('none',state['blur'])
                         self.assertEqual('wallpaper',state['mode'])
-                        self.assertEqual('blur(18px)',page.evaluate('getComputedStyle(vegaFixture.root.querySelector(".vega-wallpaper-plane")).filter'))
+                        self.assertEqual('blur(18px)',page.evaluate('getComputedStyle(vegaFixture.root.querySelector(".vega-wallpaper-blur")).filter'))
                         self.assertFalse(errors,errors)
                     finally:ctx.close()
 
@@ -447,7 +452,7 @@ window.labels=()=>{
                     try:
                         page.evaluate('(kind)=>vegaFixture.open(kind)',light)
                         self.settled(page)
-                        state=lambda:page.evaluate('''()=>{const root=vegaFixture.root,app=root.querySelector('.app'),b=root.querySelector('.vega-modal-backdrop');return {mode:b.dataset.mode||'',blur:getComputedStyle(app.querySelector('.vega-wallpaper-plane')).filter,backdrop:getComputedStyle(b).backdropFilter,nested:getComputedStyle(app.querySelector('.tiles')).visibility}}''')
+                        state=lambda:page.evaluate('''()=>{const root=vegaFixture.root,app=root.querySelector('.app'),b=root.querySelector('.vega-modal-backdrop');return {mode:b.dataset.mode||'',blur:Number(getComputedStyle(app.querySelector('.vega-wallpaper-cover')).opacity)>0?getComputedStyle(app.querySelector('.vega-wallpaper-blur')).filter:'none',backdrop:getComputedStyle(b).backdropFilter,nested:getComputedStyle(app.querySelector('.tiles')).visibility}}''')
                         first=state()
                         self.assertEqual(first,{'mode':'wallpaper','blur':'blur(18px)','backdrop':'none','nested':'hidden'})
                         pixels=[]
@@ -470,7 +475,7 @@ window.labels=()=>{
                     finally:ctx.close()
 
     def test_wallpaper_intermediate_frames_and_original_card(self):
-        """M01: sample actual animation frames, including radius, dashboard visibility and original card."""
+        """M01: sample actual animation frames, including fixed blur cover opacity, unchanged glass parent and original card."""
         for engine in self.engines:
             with self.subTest(engine=engine):
                 ctx,page,errors=self.fixture(engine,touch=True,ios=True)
@@ -482,7 +487,7 @@ window.labels=()=>{
                     page.clock.pause_at(page.evaluate('Date.now()+1000'))
                     def sample(opening):
                         return page.evaluate("""async opening=>{
-                            const r=vegaFixture.root,app=r.querySelector('.vega-wallpaper-plane');
+                            const r=vegaFixture.root,app=r.querySelector('.vega-wallpaper-cover');
                             if(opening)window.motionOrigin=r.querySelector('.tiles .v41-card');
                             const animations=[],original=Element.prototype.animate;
                             Element.prototype.animate=function(...args){const a=original.apply(this,args);animations.push(a);return a;};
@@ -500,28 +505,28 @@ window.labels=()=>{
                                     animations.forEach(a=>a.currentTime=a.effect.getTiming().duration*fraction);
                                     await new Promise(window.__vegaNativeRAF);
                                     const face=r.querySelector('.vega-morph-card'),rect=face?.getBoundingClientRect();
-                                    results.push({same:face===window.motionOrigin,contentOpacity:Number(getComputedStyle(r.querySelector('.tiles')).opacity),radius:parseFloat(getComputedStyle(app).filter.slice(5)),rect:rect?[rect.x,rect.y,rect.width,rect.height]:null,transform:getComputedStyle(r.querySelector('.ap-dialog')).transform,scale:((m)=>[m.a,m.b,m.c,m.d])(new DOMMatrix(getComputedStyle(r.querySelector('.ap-dialog')).transform==='none'?undefined:getComputedStyle(r.querySelector('.ap-dialog')).transform)),active:vegaFixture.panel._surface.isAnimating(),times:animations.map(a=>a.currentTime),states:animations.map(a=>a.playState)});
+                                    results.push({same:face===window.motionOrigin,contentOpacity:Number(getComputedStyle(r.querySelector('.tiles')).opacity),visibility:Number(getComputedStyle(app).opacity)*18,rect:rect?[rect.x,rect.y,rect.width,rect.height]:null,transform:getComputedStyle(r.querySelector('.ap-dialog')).transform,scale:((m)=>[m.a,m.b,m.c,m.d])(new DOMMatrix(getComputedStyle(r.querySelector('.ap-dialog')).transform==='none'?undefined:getComputedStyle(r.querySelector('.ap-dialog')).transform)),active:vegaFixture.panel._surface.isAnimating(),times:animations.map(a=>a.currentTime),states:animations.map(a=>a.playState)});
                                 }
                                 return results;
                             }finally{animations.forEach(a=>a.finish());}
                         }""",opening)
                     opening=sample(True);self.settled(page)
-                    self.assertAlmostEqual(opening[0]['radius'],0,delta=.05)
-                    self.assertAlmostEqual(opening[-1]['radius'],18,delta=.05)
-                    self.assertTrue(0<opening[1]['radius']<opening[2]['radius']<18,opening)
+                    self.assertAlmostEqual(opening[0]['visibility'],0,delta=.05)
+                    self.assertAlmostEqual(opening[-1]['visibility'],18,delta=.05)
+                    self.assertTrue(0<opening[1]['visibility']<opening[2]['visibility']<18,opening)
                     self.assertTrue(all(all(abs(a-b)<.001 for a,b in zip(v['scale'],[1,0,0,1])) for v in opening),opening)
                     self.assertTrue(all(v['rect'] is not None and v['active'] for v in opening),opening)
                     self.assertNotEqual(opening[0]['rect'],opening[-1]['rect'],opening)
                     self.assertTrue(all(v['same'] for v in opening),opening)
-                    for v in opening:self.assertAlmostEqual(v['contentOpacity'],1-v['radius']/18,delta=.08)
+                    for v in opening:self.assertAlmostEqual(v['contentOpacity'],1,delta=.001)
                     closing=sample(False);self.settled(page)
-                    self.assertAlmostEqual(closing[0]['radius'],18,delta=.05)
-                    self.assertAlmostEqual(closing[-1]['radius'],0,delta=.05)
-                    self.assertTrue(18>closing[1]['radius']>closing[2]['radius']>0,closing)
+                    self.assertAlmostEqual(closing[0]['visibility'],18,delta=.05)
+                    self.assertAlmostEqual(closing[-1]['visibility'],0,delta=.05)
+                    self.assertTrue(18>closing[1]['visibility']>closing[2]['visibility']>0,closing)
                     self.assertTrue(all(v['rect'] is not None and v['active'] for v in closing),closing)
                     self.assertNotEqual(closing[0]['rect'],closing[-1]['rect'],closing)
                     self.assertTrue(all(v['same'] for v in closing),closing)
-                    for v in closing:self.assertAlmostEqual(v['contentOpacity'],1-v['radius']/18,delta=.08)
+                    for v in closing:self.assertAlmostEqual(v['contentOpacity'],1,delta=.001)
                     self.assertTrue(page.evaluate('window.motionOrigin===vegaFixture.root.querySelector(".tiles .v41-card")'))
                     self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasModal()'))
                     self.assertEqual(0,page.evaluate('vegaFixture.root.querySelectorAll(".vega-morph-card").length'))
@@ -539,13 +544,13 @@ window.labels=()=>{
                     for attempt in range(1,NATURAL_ATTEMPTS+1):
                         for opening in (True,False):
                             frames=page.evaluate("""async opening=>{
-                                const r=vegaFixture.root,app=r.querySelector('.vega-wallpaper-plane'),surface=vegaFixture.panel._surface;
+                                const r=vegaFixture.root,app=r.querySelector('.vega-wallpaper-cover'),surface=vegaFixture.panel._surface;
                                 // Warm the frame scheduler before starting. Do not pause, seek,
                                 // alter the duration, or disable production animation/watchdog.
                                 await new Promise(requestAnimationFrame);
                                 await new Promise(requestAnimationFrame);
                                 const start=performance.now(),frames=[];
-                                const read=()=>({ms:performance.now()-start,radius:parseFloat(getComputedStyle(app).filter.slice(5))||0,face:!!r.querySelector('.vega-morph-card'),active:surface.isAnimating()});
+                                const read=()=>({ms:performance.now()-start,visibility:Number(getComputedStyle(app).opacity)*18||0,face:!!r.querySelector('.vega-morph-card'),active:surface.isAnimating()});
                                 frames.push(read());
                                 if(opening)vegaFixture.open('color');else vegaFixture.popup.close();
                                 do{
@@ -557,13 +562,13 @@ window.labels=()=>{
                             }""",opening)
                             # These assertions are mandatory even on a slow runner.
                             self.assertFalse(frames[-1]['active'],frames)
-                            self.assertAlmostEqual(frames[0]['radius'],0 if opening else 18,delta=.05)
-                            self.assertAlmostEqual(frames[-1]['radius'],18 if opening else 0,delta=.05)
+                            self.assertAlmostEqual(frames[0]['visibility'],0 if opening else 18,delta=.05)
+                            self.assertAlmostEqual(frames[-1]['visibility'],18 if opening else 0,delta=.05)
                             self.assertEqual(opening,frames[-1]['face'],frames)
                             self.assertEqual(opening,page.evaluate('vegaFixture.panel._surface.hasModal()'),frames)
-                            middle=[f for f in frames if .5<f['radius']<17.5]
+                            middle=[f for f in frames if .5<f['visibility']<17.5]
                             self.assertTrue(all(f['face'] and f['active'] for f in middle),frames)
-                            values=[f['radius'] for f in frames]
+                            values=[f['visibility'] for f in frames]
                             self.assertTrue(all((b-a if opening else a-b)>=-.25 for a,b in zip(values,values[1:])),frames)
                             self.assertFalse(errors,errors)
                             count,gap=natural_coverage(frames)
@@ -575,13 +580,138 @@ window.labels=()=>{
                                 inconclusive.append(info)
                                 print('\nM01 natural motion: insufficient frame samples: '+info,flush=True)
                             else:
-                                self.fail(f'{engine} {direction}: well-sampled animation has fewer than two distinct intermediate blur values: {frames!r}')
+                                self.fail(f'{engine} {direction}: well-sampled animation has fewer than two distinct intermediate wallpaper visibility values: {frames!r}')
                         if len(verified)==2:break
                     missing={'open','close'}-verified
                     if missing:
                         reason=f'M01 natural-time observation INCONCLUSIVE on {engine}: missing {sorted(missing)} after {NATURAL_ATTEMPTS} attempts. Large RAF sample gaps; deterministic M01 interpolation remains mandatory. '+ ' | '.join(inconclusive)
                         if STRICT_NATURAL_MOTION:self.fail(reason)
                         self.skipTest(reason)
+                finally:ctx.close()
+
+    def test_wallpaper_cover_edge_handoff_pixels(self):
+        """A/C: same opaque wallpaper in four edge strips before and after Home is hidden."""
+        for engine in self.engines:
+            for theme,viewport in [('light',(390,844)),('dark',(800,480))]:
+                with self.subTest(engine=engine,theme=theme,viewport=viewport):
+                    ctx,page,errors=self.fixture(engine,viewport=viewport,ios=True)
+                    try:
+                        page.evaluate("""theme=>{const r=vegaFixture.root;r.host.dataset.theme=theme;
+                            r.querySelector('.app').style.setProperty('--v41-wallpaper-image','repeating-linear-gradient(47deg,#111 0 8px,#eee 8px 16px)');
+                            window.coverNode=r.querySelector('.vega-wallpaper-cover');
+                            window.clearNode=r.querySelector('.vega-wallpaper-plane');
+                        }""",theme)
+                        page.wait_for_timeout(80)
+                        page.evaluate('vegaFixture.open("switch")');self.settled(page)
+                        state=page.evaluate("""()=>{const r=vegaFixture.root;return [
+                            getComputedStyle(coverNode).opacity,getComputedStyle(clearNode).filter,
+                            getComputedStyle(coverNode.firstElementChild).filter,getComputedStyle(r.querySelector('.tiles')).opacity,
+                            getComputedStyle(r.querySelector('.tiles .v41-card')).backdropFilter];}""")
+                        self.assertEqual(state[:4],['1','none','blur(18px)','1'])
+                        self.assertIn('blur(15px)',state[4])
+                        # No material/pixel change while visibility is toggled beneath the
+                        # real production cover at its endpoint; check all four edges.
+                        w,h=viewport
+                        def edges():
+                            return [page.screenshot(clip=dict(x=x,y=y,width=ww,height=hh),animations='allow') for x,y,ww,hh in [(0,0,5,h),(w-5,0,5,h),(0,0,w,5),(0,h-5,w,5)]]
+                        before=edges()
+                        page.evaluate('vegaFixture.root.querySelector(".app").removeAttribute("data-dashboard-obscured")')
+                        self.assertEqual(before,edges())
+                        page.evaluate('vegaFixture.root.querySelector(".app").setAttribute("data-dashboard-obscured", "")')
+                        self.assertEqual(before,edges())
+                        page.evaluate('vegaFixture.popup.close()');self.settled(page)
+                        self.assertTrue(page.evaluate('coverNode===vegaFixture.root.querySelector(".vega-wallpaper-cover")&&clearNode===vegaFixture.root.querySelector(".vega-wallpaper-plane")'))
+                        self.assertEqual('0',page.evaluate('getComputedStyle(coverNode).opacity'))
+                        self.assertFalse(errors,errors)
+                    finally:ctx.close()
+
+    def test_card_material_endpoints_and_control_clip(self):
+        """B: compare real source material pixels at lift/release and binary clip geometry."""
+        for engine in self.engines:
+            for theme,on,kind in [('light',False,'switch'),('dark',True,'light')]:
+                with self.subTest(engine=engine,theme=theme,on=on,kind=kind):
+                    ctx,page,errors=self.fixture(engine,ios=True)
+                    try:
+                        page.evaluate("""([theme,on])=>{const r=vegaFixture.root;r.host.dataset.theme=theme;
+                            r.querySelector('.app').style.setProperty('--v41-wallpaper-image','repeating-linear-gradient(45deg,#111 0 8px,#eee 8px 16px)');
+                            window.origin=r.querySelector('.tiles .v41-card');origin.classList.toggle('on',on);
+                            window.nativeRAF=requestAnimationFrame.bind(window);
+                            window.nativeTimeout=setTimeout.bind(window);window.nativeClear=clearTimeout.bind(window);
+                        }""",[theme,on])
+                        page.wait_for_timeout(250)
+                        rect=page.evaluate('origin.getBoundingClientRect().toJSON()')
+                        roi=dict(x=int(rect['left']+8),y=int(rect['top']+12),width=int(rect['width']-16),height=int(rect['height']-24))
+                        def shot():return Image.open(io.BytesIO(page.screenshot(clip=roi,animations='allow'))).convert('RGB')
+                        def difference(a,b):return sum(ImageStat.Stat(ImageChops.difference(a,b)).mean)/3
+                        home=shot()
+                        page.clock.install();page.clock.pause_at(page.evaluate('Date.now()+1000'))
+                        def begin(opening):
+                            page.evaluate("""async ([opening,kind])=>{const native=Element.prototype.animate;window.handles=[];
+                                Element.prototype.animate=function(...args){const a=native.apply(this,args);handles.push(a);return a;};
+                                try{opening?vegaFixture.open(kind):vegaFixture.popup.close();}finally{Element.prototype.animate=native;}
+                                handles.forEach(a=>a.pause());let timer;
+                                try{await Promise.race([Promise.all(handles.map(a=>a.ready)),new Promise((_,reject)=>{timer=nativeTimeout(()=>reject(Error('pause timeout')),3000);})]);}finally{nativeClear(timer);}
+                            }""",[opening,kind])
+                        def seek(f):
+                            page.evaluate('async f=>{handles.forEach(a=>a.currentTime=a.effect.getTiming().duration*f);await new Promise(nativeRAF);}',f)
+                        def finish():
+                            page.evaluate('handles.forEach(a=>a.finish())');self.settled(page)
+                        begin(True);seek(0)
+                        self.assertFalse(page.evaluate('handles.some(a=>a.effect.getKeyframes().some(k=>"filter" in k||"backdropFilter" in k||"webkitBackdropFilter" in k))'))
+                        self.assertTrue(page.evaluate('origin===vegaFixture.root.querySelector(".vega-morph-card")'))
+                        # Source paint uses the complete native card material. A small
+                        # tolerance covers antialiasing and reparented sampling, not
+                        # the ~63 RGB-level jump measured in the old parent fade.
+                        self.assertLess(difference(home,shot()),8)
+                        for f in [.25,.5,.75]:
+                            seek(f)
+                            geometry=page.evaluate("""()=>{const r=vegaFixture.root,face=origin.getBoundingClientRect(),node=r.querySelector('.vega-morph-target'),c=node.getBoundingClientRect(),style=getComputedStyle(node);
+                                const values=style.clipPath.split(" round ")[0].match(/-?[\\d.]+px/g)?.slice(0,4).map(parseFloat)||[];
+                                const n=values.length===2?[values[0],values[1],values[0],values[1]]:values.length===3?[values[0],values[1],values[2],values[1]]:values.length===1?[values[0],values[0],values[0],values[0]]:values;
+                                return {face:[face.top,face.right,face.bottom,face.left],clip:n.length===4?[c.top+n[0],c.right-n[1],c.bottom-n[2],c.left+n[3]]:null};}""")
+                            self.assertIsNotNone(geometry['clip'],geometry)
+                            for a,b in zip(geometry['face'],geometry['clip']):self.assertAlmostEqual(a,b,delta=2,msg=str(geometry))
+                        seek(1)
+                        edge_before=Image.open(io.BytesIO(page.screenshot(animations='allow'))).convert('RGB')
+                        finish()
+                        edge_after=Image.open(io.BytesIO(page.screenshot(animations='allow'))).convert('RGB')
+                        w,h=edge_before.size
+                        for edge in [(0,0,5,h),(w-5,0,w,h),(0,0,w,5),(0,h-5,w,h)]:
+                            self.assertLess(difference(edge_before.crop(edge),edge_after.crop(edge)),1)
+                        begin(False);seek(1);before=shot();finish();after=shot()
+                        self.assertLess(difference(before,after),8)
+                        self.assertLess(difference(home,after),1)
+                        self.assertTrue(page.evaluate('origin===vegaFixture.root.querySelector(".tiles .v41-card")'))
+                        self.assertFalse(page.evaluate('origin.getAnimations().some(a=>a.transitionProperty==="background-color")'))
+                        self.assertFalse(errors,errors)
+                    finally:ctx.close()
+
+    def test_return_card_refreshes_state_before_reveal(self):
+        """Use panel's actual paint path before returning a lifted card whose HA state changed."""
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine,ios=True)
+                try:
+                    self.load_editor_module(page,'vega-panel.js','',"""
+const p=vegaFixture.panel,r=vegaFixture.root,proto=VegaHomePanel.prototype;
+const d={entity_id:'switch.test'};
+p._hass.user={id:'fixture-user'};p._panelInfo={config:{entry_id:'fixture-entry'}};
+Object.assign(p,{room:-1,rooms:[{name:'A',devices:[d]}],pending:new Set(),
+ stateOf:d=>p._hass.states[d.entity_id],stateInfo:d=>({on:p._hass.states[d.entity_id]?.state==='on',unavailable:false,text:p._hass.states[d.entity_id]?.state}),tileStatus:(d,info)=>info.on?'On':'Off'});
+for(const name of ['findRoom','deviceEntries','prepareMorphReturn','paintDeviceCard'])p[name]=proto[name];
+window.original=r.querySelector('.v41-card');Object.assign(original.dataset,{vegaRoom:'A',vegaEntity:'switch.test',originRoom:'0'});
+original.querySelector('small').classList.add('device-status');
+p._hass.states['switch.test'].state='off';p._popup.open(d,original);
+""")
+                    self.settled(page)
+                    self.assertFalse(page.evaluate('original.classList.contains("on")'))
+                    page.evaluate('vegaFixture.state["switch.test"].state="on";vegaFixture.popup.onHass()')
+                    result=page.evaluate('''()=>{vegaFixture.popup.close();return {on:original.classList.contains('on'),label:original.querySelector('.device-status').textContent,material:original.querySelector('.vega-morph-material').style.backgroundImage};}''')
+                    self.assertTrue(result['on'],result);self.assertEqual('On',result['label'])
+                    self.assertIn('linear-gradient',result['material'])
+                    self.settled(page)
+                    self.assertTrue(page.evaluate('original===vegaFixture.root.querySelector(".tiles .v41-card")&&original.classList.contains("on")'))
+                    self.assertFalse(errors,errors)
                 finally:ctx.close()
 
     def test_raw_ack_does_not_release_brightness_fence(self):

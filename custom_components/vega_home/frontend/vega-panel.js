@@ -1,10 +1,10 @@
-import {DEFAULT_ICONS,normalizeIcon,entityKind,mdiIconMarkup,paletteStyle,MDI_READY} from './vega-icons.js?v=v210c1';
-import {fanCapabilities,climateControls,monitoredPlayers} from './vega-device-model.js?v=v210c1';
-import {installVegaLocale,LOCALE_WORDS,LANGUAGE_META} from './vega-i18n.js?v=v210c1';
-import { installVegaConfiguration } from './vega-config.js?v=v210c1';
-import { installVegaAppearance } from "./vega-v41.js?v=v210c1";
-import { installVegaSurface } from "./vega-surface.js?v=v210c1";
-import {vegaRequest} from './vega-request.js?v=v210c1';
+import {DEFAULT_ICONS,normalizeIcon,entityKind,mdiIconMarkup,paletteStyle,MDI_READY} from './vega-icons.js?v=v211c1';
+import {fanCapabilities,climateControls,monitoredPlayers} from './vega-device-model.js?v=v211c1';
+import {installVegaLocale,LOCALE_WORDS,LANGUAGE_META} from './vega-i18n.js?v=v211c1';
+import { installVegaConfiguration } from './vega-config.js?v=v211c1';
+import { installVegaAppearance } from "./vega-v41.js?v=v211c1";
+import { installVegaSurface } from "./vega-surface.js?v=v211c1";
+import {vegaRequest} from './vega-request.js?v=v211c1';
 const DEVICE_MEMORY_FIELDS = {
   light:['brightness','color_mode','color_temp_kelvin','hs_color','effect'],
   climate:['temperature','fan_mode','swing_mode','swing_horizontal_mode','target_temp_high','target_temp_low','preset_mode'],
@@ -76,7 +76,7 @@ class VegaHomePanel extends HTMLElement {
   // The version displayed by every settings/editor dialog follows the HA
   // integration manifest so dialogs display the current integration version.
   get releaseVersion() {
-    return this._panelInfo?.config?.integration_version || '2.1.0';
+    return this._panelInfo?.config?.integration_version || '2.1.1';
   }
 
   /* KẾT NỐI HOME ASSISTANT */
@@ -184,9 +184,9 @@ class VegaHomePanel extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
       <style>${this.styles()}</style>
-      <link rel="stylesheet" href="/vega_home_static/vega-style.css?v=v210c1">
-      <link rel="stylesheet" href="/vega_home_static/vega-v41.css?v=v210c1">
-      <link rel="stylesheet" href="/vega_home_static/vega-setup.css?v=v210c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-style.css?v=v211c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-v41.css?v=v211c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-setup.css?v=v211c1">
 
       <div class="app">
 
@@ -343,7 +343,7 @@ class VegaHomePanel extends HTMLElement {
     if(!this.isLockAllowed())return Promise.resolve(null);
     if(this._screensaver)return Promise.resolve(this._screensaver);
     if(this._screensaverLoading)return this._screensaverLoading;
-    this._screensaverLoading=import("/vega_home_static/vega-screensaver.js?v=v210c1")
+    this._screensaverLoading=import("/vega_home_static/vega-screensaver.js?v=v211c1")
       .then(({ installVegaScreensaver }) => {
         if (this.isConnected&&this.isLockAllowed()) {
           this._screensaver = installVegaScreensaver(this);
@@ -361,7 +361,7 @@ class VegaHomePanel extends HTMLElement {
   loadPopup() {
     if(this._popup || this._popupLoading)return;
     this._popupLoading=true;
-    import("/vega_home_static/vega-popup.js?v=v210c1")
+    import("/vega_home_static/vega-popup.js?v=v211c1")
       .then(({ installVegaPopup }) => {
         if (this.isConnected) {
           this._popup = installVegaPopup(this);
@@ -375,7 +375,7 @@ class VegaHomePanel extends HTMLElement {
   loadMedia() {
     if(this._media)return Promise.resolve(this._media);
     if(this._mediaLoading)return this._mediaLoading;
-    this._mediaLoading=import('/vega_home_static/vega-media.js?v=v210c1')
+    this._mediaLoading=import('/vega_home_static/vega-media.js?v=v211c1')
       .then(({ installVegaMedia }) => {
         if (this.isConnected) {
           this._media = installVegaMedia(this);
@@ -460,7 +460,7 @@ class VegaHomePanel extends HTMLElement {
   loadMusicPage() {
     if(this._musicPage||this._musicPageLoading)return;
     this._musicPageLoading=true;
-    import('/vega_home_static/vega-music-page.js?v=v210c1')
+    import('/vega_home_static/vega-music-page.js?v=v211c1')
       .then(({installVegaMusicPage}) => {
         if(this.isConnected){this._musicPage=installVegaMusicPage(this);
           if(this._musicOpenQueued){this._musicOpenQueued=false;this._musicPage.open(...this._musicOrigin);}}
@@ -1770,8 +1770,8 @@ class VegaHomePanel extends HTMLElement {
     }
   }
 
-  updateStates() {
-    if (!this.rooms.length || this.shadowRoot.querySelector('.app')?.hidden || this._surface?.hasModal()) return;
+  updateStates({underCover=false}={}) {
+    if (!this.rooms.length || this.shadowRoot.querySelector('.app')?.hidden || (this._surface?.hasModal()&&!underCover)) return;
 
     // Device count stays accurate across Home/room categories, not only Devices.
     const entries=this.deviceEntries();
@@ -1785,56 +1785,11 @@ class VegaHomePanel extends HTMLElement {
       const [index, device]
       of devices.entries()
     ) {
-      const info = this.stateInfo(device);
-
-
       const card=cards.get(index);
 
       if (!card) continue;
 
-      const currentTemp=card.querySelector('.climate-current');
-      if(currentTemp){
-        const mode=this.stateOf(device)?.state||'off';
-        const hvacMode=['heat','cool','dry','fan_only','auto'].includes(mode)?mode:'off';
-        if(card.dataset.hvacMode!==hvacMode)card.dataset.hvacMode=hvacMode;
-        const nextTemp=typeof info.roomTemperature==='number'
-          ? `${info.roomTemperature.toFixed(1)}°`:'—°';
-        if(currentTemp.textContent!==nextTemp)currentTemp.textContent=nextTemp;
-      }
-
-      this.syncFanRotor(card.querySelector('.vega-fan-rotor'),
-        info.unavailable?'unavailable':info.on?'on':'off');
-      card.classList.toggle(
-        "on",
-        info.on
-      );
-
-      card.classList.toggle(
-        "unavailable",
-        info.unavailable
-      );
-
-      card.classList.toggle(
-        "busy",
-        this.pending.has(device.entity_id)
-      );
-
-      const tileToggle=card.querySelector('[data-device-toggle]');
-      const pressed=String(info.on),toggleLabel=`${this.deviceName(device)} · ${this.t(info.on?'tile.off':'tile.on')}`;
-      if(tileToggle?.getAttribute('aria-pressed')!==pressed)tileToggle?.setAttribute('aria-pressed',pressed);
-      if(tileToggle?.getAttribute('aria-label')!==toggleLabel)tileToggle?.setAttribute('aria-label',toggleLabel);
-      // Passive sensors, locks and covers have no generic on/off command.
-      // Never advertise a working toggle for a domain without a safe handler.
-      const toggleDomain=device.entity_id.split('.')[0];
-      const toggleSupported=['light','switch','fan','climate','media_player'].includes(toggleDomain);
-      const disabled=info.unavailable||this.pending.has(device.entity_id)||!toggleSupported;
-      if(tileToggle&&tileToggle.disabled!==disabled)tileToggle.disabled=disabled;
-      card.classList.toggle('device-is-playing',device.entity_id.startsWith('media_player.')&&this.deviceKind(device)==='homepod'&&info.on);
-      const cardLabel=`${this.deviceName(device)} · ${info.text}`;
-      if(card.getAttribute('aria-label')!==cardLabel)card.setAttribute('aria-label',cardLabel);
-      const statusNode=card.querySelector('.device-status'),statusText=this.tileStatus(device,info);
-      if(statusNode&&statusNode.textContent!==statusText)statusNode.textContent=statusText;
-
+      this.paintDeviceCard(card,device);
     }
 
     const info =
@@ -1845,6 +1800,62 @@ class VegaHomePanel extends HTMLElement {
     // The header no longer displays an always-on device counter. Preserve
     // the small status node only for transient command errors.
     if(info&&!this.errorTimer&&info.textContent)info.textContent='';
+  }
+
+  // Refresh the lifted original only when its stable room/entity identity
+  // still maps uniquely to the current view. No dispatch or configuration change.
+  prepareMorphReturn(card) {
+    const d=card?.dataset;
+    if(!d?.vegaEntity||!Array.isArray(this.rooms))return false;
+    const ri=this.findRoom(d.vegaRoom,d.vegaArea),matches=this.deviceEntries().filter(e=>e.roomIndex===ri&&e.device.entity_id===d.vegaEntity);
+    if(matches.length!==1)return false;
+    this.paintDeviceCard(card,matches[0].device);return true;
+  }
+
+  paintDeviceCard(card,device) {
+    const info=this.stateInfo(device);
+    const currentTemp=card.querySelector('.climate-current');
+    if(currentTemp){
+      const mode=this.stateOf(device)?.state||'off';
+      const hvacMode=['heat','cool','dry','fan_only','auto'].includes(mode)?mode:'off';
+      if(card.dataset.hvacMode!==hvacMode)card.dataset.hvacMode=hvacMode;
+      const nextTemp=typeof info.roomTemperature==='number'
+        ? `${info.roomTemperature.toFixed(1)}°`:'—°';
+      if(currentTemp.textContent!==nextTemp)currentTemp.textContent=nextTemp;
+    }
+
+    this.syncFanRotor(card.querySelector('.vega-fan-rotor'),
+      info.unavailable?'unavailable':info.on?'on':'off');
+    card.classList.toggle(
+      "on",
+      info.on
+    );
+
+    card.classList.toggle(
+      "unavailable",
+      info.unavailable
+    );
+
+    card.classList.toggle(
+      "busy",
+      this.pending.has(device.entity_id)
+    );
+
+    const tileToggle=card.querySelector('[data-device-toggle]');
+    const pressed=String(info.on),toggleLabel=`${this.deviceName(device)} · ${this.t(info.on?'tile.off':'tile.on')}`;
+    if(tileToggle?.getAttribute('aria-pressed')!==pressed)tileToggle?.setAttribute('aria-pressed',pressed);
+    if(tileToggle?.getAttribute('aria-label')!==toggleLabel)tileToggle?.setAttribute('aria-label',toggleLabel);
+    // Passive sensors, locks and covers have no generic on/off command.
+    // Never advertise a working toggle for a domain without a safe handler.
+    const toggleDomain=device.entity_id.split('.')[0];
+    const toggleSupported=['light','switch','fan','climate','media_player'].includes(toggleDomain);
+    const disabled=info.unavailable||this.pending.has(device.entity_id)||!toggleSupported;
+    if(tileToggle&&tileToggle.disabled!==disabled)tileToggle.disabled=disabled;
+    card.classList.toggle('device-is-playing',device.entity_id.startsWith('media_player.')&&this.deviceKind(device)==='homepod'&&info.on);
+    const cardLabel=`${this.deviceName(device)} · ${info.text}`;
+    if(card.getAttribute('aria-label')!==cardLabel)card.setAttribute('aria-label',cardLabel);
+    const statusNode=card.querySelector('.device-status'),statusText=this.tileStatus(device,info);
+    if(statusNode&&statusNode.textContent!==statusText)statusNode.textContent=statusText;
   }
 
   /* GỬI LỆNH ĐIỀU KHIỂN */

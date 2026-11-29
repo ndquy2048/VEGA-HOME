@@ -11,16 +11,16 @@
   opacity:0;
   will-change:opacity;isolation:isolate;
 }
-/* Wallpaper-only mode: dashboard content fades and is then not painted.
+/* Wallpaper-only mode: an opaque blurred cover hides dashboard content without fading its parents.
    The wallpaper is the only filtered plane, never a live sample of cards. */
 :host .vega-modal-backdrop[data-mode="wallpaper"]{
   -webkit-backdrop-filter:none;backdrop-filter:none;will-change:auto;
 }
-:host .app[data-dashboard-suspended] > :not(.vega-wallpaper-plane),
-:host .app[data-dashboard-suspended] > :not(.vega-wallpaper-plane) *{
+:host .app[data-dashboard-suspended] > :not(.vega-wallpaper-plane,.vega-wallpaper-cover),
+:host .app[data-dashboard-suspended] > :not(.vega-wallpaper-plane,.vega-wallpaper-cover) *{
   animation-play-state:paused!important;
 }
-:host .app[data-dashboard-obscured] > :not(.vega-wallpaper-plane){visibility:hidden!important;opacity:0!important;}
+:host .app[data-dashboard-obscured] > :not(.vega-wallpaper-plane,.vega-wallpaper-cover){visibility:hidden!important;}
 :host .vega-morph-destination{visibility:hidden!important;}
 :host .vega-morph-stage{position:fixed;inset:0;pointer-events:none;}
 :host .vega-morph-stage .vega-morph-card{
@@ -28,8 +28,11 @@
   min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;
   margin:0!important;padding:0!important;overflow:hidden!important;pointer-events:none!important;
   transform:none!important;transition:none!important;animation:none!important;
-  background-image:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  background:transparent!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
 }
+:host .vega-morph-material{position:absolute;inset:0;border-radius:inherit;pointer-events:none;}
+:host .v41-grid .card.vega-morph-handoff,
+:host .app[data-dashboard-preparing] .v41-grid .card.v41-card{transition:none!important;}
 :host .vega-morph-original{position:absolute;left:0;top:0;box-sizing:border-box;display:flex;overflow:hidden;pointer-events:none;}
 :host .vega-morph-original *{animation-play-state:paused!important;}
 /* One stationary shared blur surface for all modal types. */
