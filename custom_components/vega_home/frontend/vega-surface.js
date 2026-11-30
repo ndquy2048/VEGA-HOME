@@ -171,12 +171,32 @@ export function installVegaSurface(panel) {
       backgroundSize:paint.backgroundSize,backgroundPosition:paint.backgroundPosition,backgroundRepeat:paint.backgroundRepeat,
       backdropFilter:paint.glass,webkitBackdropFilter:paint.glass});
   }
-  function visible(node){
-    if(!node?.isConnected)return false;
-    const r=node.getBoundingClientRect();if(!r.width||!r.height||r.left<0||r.top<0||r.right>innerWidth||r.bottom>innerHeight)return false;
-    for(let p=node.parentElement;p;p=p.parentElement){const s=getComputedStyle(p);if(/auto|scroll|hidden|clip/.test(s.overflow+s.overflowX+s.overflowY)){const b=p.getBoundingClientRect();if(r.left<b.left-1||r.top<b.top-1||r.right>b.right+1||r.bottom>b.bottom+1)return false;}}
-    return true;
+  // Preserve the full card geometry; clipping is a separate viewport-space
+  // window, not a new (and distorted) source rectangle.
+  function visibleGeometry(node){
+    if(!node?.isConnected||getComputedStyle(node).visibility==='hidden')return null;
+    const r=node.getBoundingClientRect();if(!r.width||!r.height)return null;
+    const vv=window.visualViewport;
+    const v={left:vv?.offsetLeft||0,top:vv?.offsetTop||0};
+    v.right=v.left+(vv?.width||innerWidth);v.bottom=v.top+(vv?.height||innerHeight);
+    const intersect=(b,x=true,y=true)=>{if(x){v.left=Math.max(v.left,b.left);v.right=Math.min(v.right,b.right);}if(y){v.top=Math.max(v.top,b.top);v.bottom=Math.min(v.bottom,b.bottom);}};
+    const parent=n=>n.parentElement||n.getRootNode()?.host||null;
+    for(let p=parent(node);p;p=parent(p)){
+      const s=getComputedStyle(p),x=/auto|scroll|hidden|clip|overlay/.test(s.overflowX),y=/auto|scroll|hidden|clip|overlay/.test(s.overflowY);
+      if(!x&&!y)continue;
+      const b=p.getBoundingClientRect(),sx=p.offsetWidth?b.width/p.offsetWidth:1,sy=p.offsetHeight?b.height/p.offsetHeight:1;
+      const left=b.left+p.clientLeft*sx,top=b.top+p.clientTop*sy;
+      intersect({left,top,right:left+p.clientWidth*sx,bottom:top+p.clientHeight*sy},x,y);
+    }
+    const visibleRect={left:Math.max(r.left,v.left),top:Math.max(r.top,v.top),right:Math.min(r.right,v.right),bottom:Math.min(r.bottom,v.bottom)};
+    if(visibleRect.right<=visibleRect.left||visibleRect.bottom<=visibleRect.top)return null;
+    const clip=[r.top<v.top?Math.max(0,v.top):0,r.right>v.right?Math.max(0,innerWidth-v.right):0,r.bottom>v.bottom?Math.max(0,innerHeight-v.bottom):0,r.left<v.left?Math.max(0,v.left):0];
+    // A fixed rectangular CSS clip does not create the Backdrop Root that
+    // clip-path creates. That distinction preserves the original glass at
+    // the first/last frame of a partially visible OFF card.
+    return {fullRect:r,visibleRect,clip:clip.some(Boolean)?`rect(${clip[0]}px, ${innerWidth-clip[1]}px, ${innerHeight-clip[2]}px, ${clip[3]}px)`:null};
   }
+  const noClip=()=>`rect(0px, ${innerWidth}px, ${innerHeight}px, 0px)`;
   // A lease keeps the ORIGINAL card node alive as the popup's painted shell.
   // Only a layout placeholder remains in Home. The real popup controls retain
   // their DOM/listeners and are painted over the shell, not a cloned dialog.
@@ -233,7 +253,7 @@ export function installVegaSurface(panel) {
   }
   function clearFlight(g){
     if(g.temporary){for(const [n,props] of g.temporary)for(const [key,value,priority] of props)value?n.style.setProperty(key,value,priority):n.style.removeProperty(key);g.temporary=null;}
-    g.carrier?.remove();g.badge?.remove();g.carrier=g.badge=null;
+    g.carrier?.remove();g.badge?.remove();g.clip?.remove();g.carrier=g.badge=g.clip=null;
     for(const slot of [...g.paint.keys()])badgePaint(slot,false,g);
   }
   function releaseGlyph(lease){
@@ -261,7 +281,8 @@ export function installVegaSurface(panel) {
     const l=leases.get(overlay),g=l?.glyph;if(!g)return true;
     const toggle=g.slot.closest('.ap-binary-toggle');
     const changed=(anchor!==undefined&&anchor!==l.node)||slot!==g.slot||(mdi&&g.glyph.dataset.mdi!==mdi);
-    const thumbChanged=toggle&&checked!==null&&toggle.getAttribute('aria-checked')!==String(checked);
+    const power=g.slot.closest('.ap-dimmer-power');
+    const thumbChanged=checked!==null&&((toggle&&toggle.getAttribute('aria-checked')!==String(checked))||(power&&power.getAttribute('aria-pressed')!==String(checked)));
     // Geometry-affecting HA updates during the inert opening phase are painted
     // at its handoff. No new animation group or early completion is needed.
     if((changed||thumbChanged)&&anchor===l.node&&deferred&&afterMotion(overlay,deferred))return false;
@@ -315,7 +336,8 @@ export function installVegaSurface(panel) {
     if(!g.carrier){
       g.carrier=document.createElement('div');g.carrier.className='vega-glyph-flight';g.carrier.setAttribute('aria-hidden','true');g.carrier.inert=true;
       Object.assign(g.carrier.style,{width:`${base}px`,height:`${base}px`,zIndex:String((Number(getComputedStyle(lease.overlay).zIndex)||200)+1)});
-      root.append(g.carrier);
+      g.clip=document.createElement('div');g.clip.className='vega-glyph-clip';g.clip.inert=true;g.clip.setAttribute('aria-hidden','true');g.clip.style.zIndex=g.carrier.style.zIndex;
+      root.append(g.clip);g.clip.append(g.carrier);
       const nodes=[...new Set([g.node,g.glyph])];g.temporary=nodes.map(n=>[n,['width','height','display','color'].map(key=>[key,n.style.getPropertyValue(key),n.style.getPropertyPriority(key)])]);
       for(const n of nodes){n.style.setProperty('width',`${base}px`);n.style.setProperty('height',`${base}px`);n.style.setProperty('display','block');n.style.setProperty('color','inherit');}
       // Keep the target's layout while the glyph is outside the slot.
@@ -325,15 +347,16 @@ export function installVegaSurface(panel) {
       // and transparent HomePod fallback retain their original surfaces.
       if(g.slot.matches('.ap-binary-thumb,.ap-device-icon,.ap-header-light-icon')){
         g.badge=document.createElement('div');g.badge.className='vega-glyph-badge-flight';g.badge.setAttribute('aria-hidden','true');g.badge.inert=true;g.badge.style.zIndex=g.carrier.style.zIndex;
-        root.insertBefore(g.badge,g.carrier);
+        g.clip.insertBefore(g.badge,g.carrier);
       }
     }
     if(g.badge){badgePaint(g.source,true,g);badgePaint(g.slot,true,g);Object.assign(g.badge.style,badgeFrame(end));animate(g.badge,[badgeFrame(from),badgeFrame(end)]);}
     Object.assign(g.carrier.style,glyphFrame(end,base));animate(g.carrier,[glyphFrame(from,base),glyphFrame(end,base)]);
   }
   function lift(overlay,node,target,glyphSlot,glyphEntity){
-    if(!node?.matches('.v41-card')||!app()?.contains(node)||!visible(node)||!target)return null;
-    const from=snapshot(node),to=snapshot(target);if(!from||!to)return null;
+    if(!node?.matches('.v41-card')||!app()?.contains(node)||!target)return null;
+    const geometry=visibleGeometry(node);if(!geometry)return null;
+    const from=snapshot(node),to=snapshot(target);if(!from||!to)return null;from.clip=geometry.clip;
     const allowGlyph=!node.dataset.vegaEntity||node.dataset.vegaEntity===glyphEntity;
     const source=node.querySelector('.symbol[data-device-toggle]'),glyphFrom=allowGlyph?glyphMetrics(source):null,glyphTo=allowGlyph?targetGlyphMetrics(glyphSlot):null;
     const css=getComputedStyle(node),slot=document.createElement('div'),stage=document.createElement('div'),original=document.createElement('div');
@@ -402,13 +425,14 @@ export function installVegaSurface(panel) {
     // A route/config rerender may remove the slot. Never insert a stale card
     // into a different room or replace an unrelated card at the same index.
     if(slot.isConnected&&app()?.contains(slot))slot.replaceWith(node);else node.remove();
-    stage.remove();
+    stage.remove();lease.overlay.style.removeProperty('clip');
     if(node.isConnected)getComputedStyle(node).backgroundColor;
     node.classList.remove('vega-morph-handoff');
   }
   function returnNode(lease,anchor){
-    if(anchor===lease.node&&lease.slot.isConnected&&visible(lease.slot)){
-      const r=lease.slot.getBoundingClientRect();
+    const geometry=visibleGeometry(anchor===lease.node?lease.slot:anchor);
+    if(anchor===lease.node&&geometry){
+      const r=geometry.fullRect;
       let material=lease.from;
       if(panel.prepareMorphReturn?.(lease.node)){
         if(lease.glyph?.node.matches('.vega-fan-rotor'))panel.syncFanRotor?.(lease.glyph.node,lease.node.classList.contains('unavailable')?'unavailable':lease.node.classList.contains('on')?'on':'off');
@@ -423,9 +447,9 @@ export function installVegaSurface(panel) {
         if(style===null)node.removeAttribute('style');else node.setAttribute('style',style);
         node.classList.remove('vega-morph-handoff');
       }
-      return {...material,left:r.left,top:r.top,width:r.width,height:r.height};
+      return {...material,left:r.left,top:r.top,width:r.width,height:r.height,clip:geometry.clip};
     }
-    if(anchor!==lease.node&&visible(anchor)){const painted=snapshot(anchor);if(painted){lease.returnTile=anchor;anchor.classList.add('vega-morph-destination');}return painted;}
+    if(anchor!==lease.node&&geometry){const painted=snapshot(anchor);if(painted){painted.clip=geometry.clip;lease.returnTile=anchor;anchor.classList.add('vega-morph-destination');}return painted;}
     return null;
   }
   // Read current composited values BEFORE cancelling the previous group.
@@ -433,6 +457,7 @@ export function installVegaSurface(panel) {
     const old=motion,cover=wallpaperCover();
     const start={opacity:backdrop.hidden?0:Number(getComputedStyle(backdrop).opacity),cover:cover?Number(getComputedStyle(cover).opacity):0,
       overlay:old?.overlay,overlayOpacity:old?.overlay?Number(getComputedStyle(old.overlay).opacity):null,
+      clip:old?.lease?getComputedStyle(old.lease.stage).clip:null,
       node:old?.lease?.node,shape:snapshot(old?.lease?.node),glyph:currentGlyph(old?.lease?.glyph),originalOpacity:old?.lease?Number(getComputedStyle(old.lease.original).opacity):null,
       sourceOpacity:old?.lease?Number(getComputedStyle(old.lease.sourcePaint).opacity):null,
       targetOpacity:old?.lease?Number(getComputedStyle(old.lease.targetPaint).opacity):null};
@@ -500,6 +525,15 @@ export function installVegaSurface(panel) {
         const to=opening?lease.to:returnNode(lease,anchor);
         if(!opening&&to)Object.assign(lease.original.style,{width:`${to.width}px`,height:`${to.height}px`});
         if(lease.glyph)flyGlyph(lease,opening,start,to,animate);
+        const initialClip=start.node===lease.node&&start.clip&&start.clip!=='auto'?start.clip:opening?lease.from.clip:null;
+        const finalClip=opening?null:to?to.clip:initialClip;
+        if(initialClip||finalClip){
+          for(const layer of [lease.stage,overlay,lease.glyph?.clip].filter(Boolean)){
+            layer.style.clip=finalClip||noClip();
+            animate(layer,[{clip:initialClip||noClip()},{clip:finalClip||noClip()}]);
+          }
+        }else{lease.stage.style.removeProperty('clip');overlay.style.removeProperty('clip');lease.glyph?.clip?.style.removeProperty('clip');}
+
         const previousOpacity=start.overlay===overlay?start.overlayOpacity:null;
         if(from&&to){
           const beginShape=shapeStyle(from),endShape=shapeStyle(to);
@@ -522,10 +556,10 @@ export function installVegaSurface(panel) {
           // controls/text reveal, while the original card remains opaque.
           animate(overlay,opening?[{opacity:previousOpacity??0},{opacity:0,offset:.20},{opacity:1}]:[{opacity:previousOpacity??1},{opacity:0,offset:.55},{opacity:0}]);
         }else{
-          // Origin disappeared or is clipped: don't fly to another tile.
+          // Origin disappeared or is entirely clipped: don't fly to another tile.
           animate(lease.node,[{opacity:1},{opacity:0}]);animate(overlay,[{opacity:previousOpacity??1},{opacity:0}]);
         }
-        group.cleanup=()=>{if(!opening){overlay.hidden=true;overlay.inert=true;release(lease);}else{settleGlyph(lease);overlay.inert=false;lease.original.style.opacity='0';}};
+        group.cleanup=()=>{if(!opening){overlay.hidden=true;overlay.inert=true;release(lease);}else{settleGlyph(lease);lease.stage.style.removeProperty('clip');overlay.style.removeProperty('clip');overlay.inert=false;lease.original.style.opacity='0';}};
       }else{
         const previousOpacity=start.overlay===overlay?start.overlayOpacity:null;
         animate(overlay,opening?[{opacity:previousOpacity??0},{opacity:1}]:[{opacity:previousOpacity??1},{opacity:0}]);

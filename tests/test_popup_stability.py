@@ -174,7 +174,7 @@ class BrowserPopupTests(unittest.TestCase):
                         page.wait_for_timeout(190)
                         page.evaluate('vegaFixture.popup.close()');self.settled(page)
                         self.assertTrue(page.evaluate('testGlyph===testButton.querySelector("[data-mdi]") && testButton.firstElementChild===testGlyph'))
-                        self.assertEqual(0,page.evaluate('vegaFixture.root.querySelectorAll(".vega-glyph-flight,.vega-glyph-badge-flight,.vega-glyph-slot").length'))
+                        self.assertEqual(0,page.evaluate('vegaFixture.root.querySelectorAll(".vega-glyph-flight,.vega-glyph-badge-flight,.vega-glyph-slot,.vega-glyph-clip").length'))
                         self.assertEqual(0,page.evaluate('vegaFixture.data.calls.length'))
                         self.assertFalse(errors,errors)
                     finally:ctx.close()
@@ -212,7 +212,7 @@ class BrowserPopupTests(unittest.TestCase):
 
     def test_mdi_glyph_layout_fallbacks(self):
         for engine in self.engines:
-            for entity,selector in [('light.color','.ap-header-light-icon'),('light.dimmer',None),('fan.test','.ap-binary-thumb')]:
+            for entity,selector in [('light.color','.ap-header-light-icon'),('light.dimmer','.ap-dimmer-glyph'),('fan.test','.ap-binary-thumb')]:
                 with self.subTest(engine=engine,entity=entity):
                     ctx,page,errors=self.fixture(engine)
                     try:
@@ -529,21 +529,129 @@ window.labels=()=>{
                     self.assertFalse(errors,errors)
                 finally:ctx.close()
 
-    def test_dimmer_power_button_is_separate_from_slider(self):
+    def test_dimmer_power_and_slider_are_independent(self):
+        """Power starts inside the track; a slider gesture crossing it never toggles."""
         for engine in self.engines:
             with self.subTest(engine=engine):
                 ctx,page,errors=self.fixture(engine)
                 try:
-                    page.evaluate('vegaFixture.open("light")')
+                    self.real_mdi_fixture(page);self.glyph_card(page,'light.dimmer',False)
+                    page.evaluate("""()=>{const f=vegaFixture;f.panel.lastDeviceSettings=()=>({state:'on',attributes:{brightness:166}});f.panel.restoreDevice=testPanelPrototype.restoreDevice;f.panel.tapDevice(0,testCard)}""")
                     self.settled(page)
-                    coords=page.evaluate('''() => {
-                      const root=vegaFixture.root;
-                      const slider=root.querySelector('.ap-brightness-shell').getBoundingClientRect();
-                      const power=root.querySelector('.ap-dimmer-power').getBoundingClientRect();
-                      return {sliderBottom:slider.bottom,powerTop:power.top,powerHeight:power.height};
-                    }''')
-                    self.assertGreater(coords['powerTop']-coords['sliderBottom'],3)
-                    self.assertGreater(coords['powerHeight'],40)
+                    power=page.locator('.ap-dimmer-power');shell=page.locator('.ap-brightness-shell');r=shell.bounding_box();b=power.bounding_box()
+                    self.assertTrue(page.evaluate('testGlyph===vegaFixture.root.querySelector(".ap-dimmer-glyph [data-mdi]")'))
+                    self.assertGreaterEqual(b['height'],44);self.assertGreaterEqual(b['y'],r['y']);self.assertLessEqual(b['y']+b['height'],r['y']+r['height']+.1)
+                    self.assertEqual(65,page.evaluate('vegaFixture.value()'))
+                    self.assertEqual(0,page.evaluate('new DOMMatrix(vegaFixture.fill()).d'))
+                    self.assertEqual('false',power.get_attribute('aria-pressed'))
+                    power.click();page.wait_for_timeout(40)
+                    self.assertEqual([{'domain':'light','action':'turn_on','payload':{'entity_id':'light.dimmer','brightness':166}}],page.evaluate('vegaFixture.data.calls'))
+                    self.assertEqual('true',power.get_attribute('aria-pressed'))
+                    self.assertAlmostEqual(.65,page.evaluate('new DOMMatrix(vegaFixture.fill()).d'),delta=.01)
+                    page.evaluate("""()=>{const f=vegaFixture;f.state['light.dimmer'].state='on';f.push('light.dimmer',65);}""")
+                    page.mouse.move(r['x']+r['width']/2,r['y']+r['height']*.3);page.mouse.down()
+                    page.mouse.move(b['x']+b['width']/2,b['y']+b['height']/2,steps=8);page.mouse.up();page.wait_for_timeout(40)
+                    calls=page.evaluate('vegaFixture.data.calls');self.assertEqual(2,len(calls),calls)
+                    self.assertEqual('turn_on',calls[-1]['action']);self.assertIn('brightness_pct',calls[-1]['payload'])
+                    self.assertTrue(page.evaluate('!vegaFixture.root.querySelector(".ap-overlay").hidden'))
+                    power.focus();page.keyboard.press('Space');page.wait_for_timeout(40)
+                    calls=page.evaluate('vegaFixture.data.calls');self.assertEqual(3,len(calls),calls);self.assertEqual('turn_off',calls[-1]['action']);self.assertNotIn('brightness_pct',calls[-1]['payload'])
+                    self.settled(page);self.assertTrue(page.evaluate('testButton.contains(testGlyph)'))
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_dimmer_fill_off_preview_and_endpoints(self):
+        for engine in self.engines:
+            for anchor in (True,False):
+                with self.subTest(engine=engine,anchor=anchor):
+                    ctx,page,errors=self.fixture(engine)
+                    try:
+                        page.evaluate("""anchor=>{const f=vegaFixture;f.state['light.dimmer'].state='off';f.panel.lastDeviceSettings=()=>({attributes:{brightness:166}});f.popup.open({entity_id:'light.dimmer'},anchor?f.root.querySelector('.v41-card'):null)}""",anchor);self.settled(page)
+                        self.assertEqual(0,page.evaluate('new DOMMatrix(vegaFixture.fill()).d'))
+                        self.assertEqual(65,page.evaluate('vegaFixture.value()'))
+                        page.evaluate("""()=>{const f=vegaFixture,s=f.root.querySelector('.ap-brightness-shell'),r=s.getBoundingClientRect();s.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:7,button:0,clientY:r.top+10}));}""")
+                        self.assertGreater(page.evaluate('new DOMMatrix(vegaFixture.fill()).d'),.8)
+                        page.evaluate("""()=>vegaFixture.root.querySelector('.ap-brightness-shell').dispatchEvent(new PointerEvent('pointercancel',{bubbles:true,pointerId:7}))""")
+                        self.assertEqual(0,page.evaluate('new DOMMatrix(vegaFixture.fill()).d'))
+                        self.assertEqual([],page.evaluate('vegaFixture.data.calls'))
+                        page.evaluate("vegaFixture.state['light.dimmer'].state='on'")
+                        for v in (1,35,100):
+                            page.evaluate('v=>vegaFixture.push("light.dimmer",v)',v)
+                            self.assertAlmostEqual(v/100,page.evaluate('new DOMMatrix(vegaFixture.fill()).d'),delta=.01)
+                            self.assertEqual('true',page.locator('.ap-dimmer-power').get_attribute('aria-pressed'))
+                        page.evaluate("vegaFixture.state['light.dimmer'].state='unavailable';vegaFixture.popup.onHass()")
+                        self.assertTrue(page.locator('.ap-dimmer-power').is_disabled())
+                        self.assertFalse(errors,errors)
+                    finally:ctx.close()
+
+    def test_climate_text_handoff_metrics(self):
+        """The same text Range must retain tabular figures and its card-relative geometry."""
+        for engine in self.engines:
+            for compact,theme,value in ((False,'dark','28.0°'),(True,'light','28.0°'),(False,'light','18.1°'),(True,'dark','30.8°'),(False,'dark','—°')):
+                with self.subTest(engine=engine,compact=compact,theme=theme,value=value):
+                    ctx,page,errors=self.fixture(engine)
+                    try:
+                        page.evaluate("""([compact,theme,value])=>{const f=vegaFixture,r=f.root;r.host.dataset.theme=theme;window.origin=r.querySelector('.v41-card');origin.classList.add('device-type-climate','on');origin.classList.toggle('is-compact',compact);origin.dataset.hvacMode='heat';origin.querySelector('.symbol').outerHTML='<button type="button" class="vega-icon-toggle vega-climate-toggle"><span class="climate-current">28.0°</span></button>';window.temp=origin.querySelector('.climate-current');temp.textContent=value;if(value==='—°')origin.classList.add('unavailable');window.nativeRAF=requestAnimationFrame.bind(window);window.measureTemp=()=>{const range=document.createRange();range.selectNodeContents(temp);const a=range.getBoundingClientRect(),b=origin.getBoundingClientRect(),s=getComputedStyle(temp);return {width:a.width,x:a.x-b.x,y:a.y-b.y,font:s.fontVariantNumeric,size:s.fontSize,weight:s.fontWeight,spacing:s.letterSpacing};};}""",[compact,theme,value])
+                        home=page.evaluate('measureTemp()')
+                        page.clock.install();page.clock.pause_at(page.evaluate('Date.now()+1000'))
+                        for opening in (True,False):
+                            page.evaluate("""async opening=>{const native=Element.prototype.animate;window.handles=[];Element.prototype.animate=function(...args){const a=native.apply(this,args);handles.push(a);return a;};try{opening?vegaFixture.open('climate'):vegaFixture.popup.close();}finally{Element.prototype.animate=native;}handles.forEach(a=>a.pause());await Promise.all(handles.map(a=>a.ready));handles.forEach(a=>a.currentTime=a.effect.getTiming().duration*(opening?0:1));await new Promise(nativeRAF);}""",opening)
+                            m=page.evaluate('measureTemp()');self.assertEqual(home['font'],m['font'],m)
+                            for key in ('width','x','y'):self.assertAlmostEqual(home[key],m[key],delta=1,msg=str((home,m)))
+                            page.evaluate('handles.forEach(a=>a.finish())');self.settled(page)
+                        self.assertTrue(page.evaluate('origin.contains(temp) && !origin.classList.contains("vega-morph-card")'))
+                        self.assertFalse(errors,errors)
+                    finally:ctx.close()
+
+    def test_partial_scroll_card_morph_and_clip(self):
+        """Clip is independent of the full card rect, including flying MDI."""
+        for engine in self.engines:
+            for edge,fraction,on in (('top',.25,False),('top',.75,True),('bottom',.25,True),('bottom',.75,False),('top','one',False),('bottom','one',True)):
+                with self.subTest(engine=engine,edge=edge,fraction=fraction,on=on):
+                    ctx,page,errors=self.fixture(engine)
+                    try:
+                        self.real_mdi_fixture(page);self.glyph_card(page,'switch.test',on)
+                        geo=page.evaluate("""([edge,fraction])=>{const f=vegaFixture,r=f.root,grid=r.querySelector('.tiles');const port=document.createElement('div');port.style.cssText='position:absolute;left:0;top:100px;width:100%;height:300px;overflow:auto';grid.before(port);port.append(grid);grid.style.height='700px';window.port=port;r.querySelector('.app').style.setProperty('--v41-wallpaper-image','repeating-linear-gradient(45deg,#111 0 8px,#eee 8px 16px)');const a=testCard.getBoundingClientRect(),cut=fraction==='one'?1:a.height*fraction;if(edge==='top')port.scrollTop=a.top-port.getBoundingClientRect().top+cut;else port.style.height=(a.top-port.getBoundingClientRect().top+a.height-cut)+'px';window.nativeRAF=requestAnimationFrame.bind(window);return {card:testCard.getBoundingClientRect().toJSON(),port:port.getBoundingClientRect().toJSON(),scroll:port.scrollTop};}""",[edge,fraction])
+                        self.assertGreater(geo['card']['height'],0)
+                        page.wait_for_timeout(200)
+                        def shot():return Image.open(io.BytesIO(page.screenshot(animations='allow'))).convert('RGB')
+                        def diff(a,b,roi):return sum(ImageStat.Stat(ImageChops.difference(a.crop(roi),b.crop(roi))).mean)/3
+                        home=shot();r=geo['card'];b=geo['port'];vis=(int(r['left']+8),int(max(r['top'],b['top'])+6),int(r['right']-8),int(min(r['bottom'],b['bottom'])-6))
+                        outside=(int(r['left']+2),int(max(0,r['top'])),int(r['right']-2),int(b['top']-1)) if edge=='top' else (int(r['left']+2),int(b['bottom']+1),int(r['right']-2),int(min(844,r['bottom'])))
+                        page.clock.install();page.clock.pause_at(page.evaluate('Date.now()+1000'))
+                        for opening in (True,False):
+                            page.evaluate("""async opening=>{const native=Element.prototype.animate;window.handles=[];Element.prototype.animate=function(...args){const a=native.apply(this,args);handles.push(a);return a;};try{opening?vegaFixture.panel.tapDevice(0,testCard):vegaFixture.popup.close();}finally{Element.prototype.animate=native;}handles.forEach(a=>a.pause());await Promise.all(handles.map(a=>a.ready));handles.forEach(a=>a.currentTime=a.effect.getTiming().duration*(opening?0:1));await new Promise(nativeRAF);}""",opening)
+                            d=page.evaluate("""()=>{const r=vegaFixture.root,stage=r.querySelector('.vega-morph-stage'),glyph=r.querySelector('.vega-glyph-clip'),overlay=r.querySelector('.ap-overlay');return {same:stage?.contains(testCard)||false,rect:testCard.getBoundingClientRect().toJSON(),clip:stage&&getComputedStyle(stage).clip,glyph:glyph&&getComputedStyle(glyph).clip,overlay:getComputedStyle(overlay).clip};}""")
+                            self.assertTrue(d['same'],d);self.assertIsNotNone(d['clip']);self.assertNotEqual('auto',d['clip']);self.assertEqual(d['clip'],d['glyph']);self.assertEqual(d['clip'],d['overlay'])
+                            for k in ('left','top','width','height'):self.assertAlmostEqual(geo['card'][k],d['rect'][k],delta=2,msg=str((geo,d)))
+                            frame=shot()
+                            if vis[3]>vis[1]:self.assertLess(diff(home,frame,vis),8)
+                            if outside[3]>outside[1]:self.assertLess(diff(home,frame,outside),1)
+                            page.evaluate('handles.forEach(a=>a.finish())');self.settled(page)
+                        self.assertEqual(geo['scroll'],page.evaluate('port.scrollTop'))
+                        self.assertTrue(page.evaluate('port.contains(testCard)&&testButton.contains(testGlyph)'))
+                        self.assertEqual(0,page.evaluate('vegaFixture.root.querySelectorAll(".vega-morph-stage,.vega-morph-slot,.vega-glyph-clip").length'))
+                        self.assertFalse(errors,errors)
+                    finally:ctx.close()
+
+    def test_partial_nested_scroll_and_missing_anchor(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    self.real_mdi_fixture(page);self.glyph_card(page,'switch.test',False)
+                    coords=page.evaluate("""()=>{const r=vegaFixture.root,p=vegaFixture.panel,grid=r.querySelector('.tiles');for(const id of ['content','room-menu','room-menu-toggle']){if(!r.getElementById(id)){const n=document.createElement('div');n.id=id;n.hidden=true;r.append(n);}}testPanelPrototype.bindEvents.call(p);
+                    const outer=document.createElement('div'),inner=document.createElement('div');outer.style.cssText='position:absolute;left:0;top:120px;width:100%;height:100px;overflow:hidden';inner.style.cssText='height:280px;overflow:auto';grid.before(outer);outer.append(inner);inner.append(grid);grid.style.height='700px';window.testInner=inner;inner.scrollTop=80;const a=testCard.getBoundingClientRect(),b=outer.getBoundingClientRect();return {x:a.right-8,y:(Math.max(a.top,b.top)+Math.min(a.bottom,b.bottom))/2,scroll:inner.scrollTop};}""")
+                    page.mouse.click(coords['x'],coords['y']);self.settled(page)
+                    self.assertTrue(page.evaluate('testCard.classList.contains("vega-morph-card")&&testGlyph===vegaFixture.root.querySelector(".ap-binary-thumb [data-mdi]")'))
+                    # Change the scroll while the popup is open so the original slot is completely clipped.
+                    page.evaluate('testInner.scrollTop=500;vegaFixture.popup.close()');self.settled(page)
+                    self.assertTrue(page.evaluate('testInner.contains(testCard)&&testButton.contains(testGlyph)'))
+                    self.assertEqual(0,page.evaluate('vegaFixture.root.querySelectorAll(".vega-morph-stage,.vega-glyph-clip,.vega-morph-slot").length'))
+                    page.evaluate('vegaFixture.panel.tapDevice(0,testCard)');self.settled(page)
+                    self.assertFalse(page.evaluate('testCard.classList.contains("vega-morph-card")'))
+                    page.evaluate('vegaFixture.popup.close()');self.settled(page)
+                    self.assertEqual(0,page.evaluate('vegaFixture.data.calls.length'))
                     self.assertFalse(errors,errors)
                 finally:ctx.close()
 
@@ -832,7 +940,7 @@ window.labels=()=>{
                     amplitude=diff(home,full);self.assertGreater(amplitude,10)
                     for direction,vals in [('open',op),('close',cl)]:
                         measured=[(d['progress'],d['cover'],diff(home,img)/amplitude) for d,img in vals]
-                        print(f'\n2.1.3 visual pacing {engine} {direction}: {measured}',flush=True)
+                        print(f'\n2.1.4 visual pacing {engine} {direction}: {measured}',flush=True)
                         p,cover,pixels=measured[2]
                         self.assertTrue(.45<p<.58,measured)
                         if direction=='open':
@@ -1076,7 +1184,7 @@ p._hass.states['switch.test'].state='off';p._popup.open(d,original);
                         def y(v):return r['y']+r['height']*(100-v)/99
                         roi={'x':0,'y':0,'width':70,'height':70}
                         baseline=page.screenshot(clip=roi)
-                        page.mouse.move(x,y(10));page.mouse.down()
+                        page.mouse.move(r['x']+3,y(10));page.mouse.down()
                         for v in (10,30,60,85,65,40):
                             page.mouse.move(x,y(v));page.wait_for_timeout(35)
                             page.evaluate('id=>vegaFixture.push(id,50)', 'light.dimmer' if kind=='light' else 'light.color')
@@ -1121,34 +1229,35 @@ for(const name of ['findRoom','deviceEntries','requiresOffConfirmation','confirm
     def test_real_color_confirm_handoff(self):
         """I02: real color power button -> confirm, preserving wallpaper blur."""
         for engine in self.engines:
-            with self.subTest(engine=engine):
-                ctx,page,errors=self.fixture(engine,touch=True,ios=True)
-                try:
-                    self.load_editor_module(page,'vega-panel.js','',"""
-const p=vegaFixture.panel,r=vegaFixture.root,proto=VegaHomePanel.prototype;
-const d={entity_id:'light.color',confirm_off:true,confirm_message:'Color off?'};
-p._hass.user={id:'fixture-user'};p._panelInfo={config:{entry_id:'fixture-entry'}};
-Object.assign(p,{room:-1,rooms:[{name:'A',devices:[d]}],stateInfo:d=>({on:p._hass.states[d.entity_id]?.state==='on',unavailable:false}),sendService:(d,a)=>p._hass.callService('light',a,{entity_id:d.entity_id})});
-for(const name of ['findRoom','deviceEntries','requiresOffConfirmation','confirmOff','resolveConfirmDevice','acceptConfirm','closeConfirm'])p[name]=proto[name];
-const anchor=r.querySelector('.v41-card');Object.assign(anchor.dataset,{vegaRoom:'A',vegaEntity:'light.color',originRoom:'0'});p._popup.open(d,anchor);
-""")
-                    self.settled(page)
-                    before=page.evaluate('vegaFixture.root.querySelector(".vega-modal-backdrop").dataset.mode')
-                    self.assertEqual('wallpaper',before)
-                    page.locator('.ap-power-button').click();self.settled(page)
-                    self.assertEqual('Color off?',page.locator('#confirm-title').text_content())
-                    self.assertEqual(['confirm'],page.evaluate('vegaFixture.panel._surface.activeNames()'))
-                    self.assertEqual(before,page.evaluate('vegaFixture.root.querySelector(".vega-modal-backdrop").dataset.mode'))
-                    self.assertEqual(0,page.evaluate('vegaFixture.data.calls.length'))
-                    page.evaluate('vegaFixture.panel.closeConfirm()');self.settled(page)
-                    self.assertEqual(0,page.evaluate('vegaFixture.data.calls.length'))
-                    self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
-                    page.evaluate('vegaFixture.popup.open(vegaFixture.panel.rooms[0].devices[0],vegaFixture.root.querySelector(".v41-card"))');self.settled(page)
-                    page.locator('.ap-power-button').click();self.settled(page)
-                    page.evaluate('vegaFixture.panel.acceptConfirm();vegaFixture.panel.acceptConfirm()');self.settled(page)
-                    self.assertEqual([{'domain':'light','action':'turn_off','payload':{'entity_id':'light.color'}}],page.evaluate('vegaFixture.data.calls'))
-                    self.assertFalse(errors,errors)
-                finally:ctx.close()
+            for kind,entity,selector in (('color','light.color','.ap-power-button'),('dimmer','light.dimmer','.ap-dimmer-power')):
+                with self.subTest(engine=engine,kind=kind):
+                    ctx,page,errors=self.fixture(engine,touch=True,ios=True)
+                    try:
+                        self.load_editor_module(page,'vega-panel.js','',"""
+    const p=vegaFixture.panel,r=vegaFixture.root,proto=VegaHomePanel.prototype;
+    const d={entity_id:'light.color',confirm_off:true,confirm_message:'Light off?'};
+    p._hass.user={id:'fixture-user'};p._panelInfo={config:{entry_id:'fixture-entry'}};
+    Object.assign(p,{room:-1,rooms:[{name:'A',devices:[d]}],stateInfo:d=>({on:p._hass.states[d.entity_id]?.state==='on',unavailable:false}),sendService:(d,a)=>p._hass.callService('light',a,{entity_id:d.entity_id})});
+    for(const name of ['findRoom','deviceEntries','requiresOffConfirmation','confirmOff','resolveConfirmDevice','acceptConfirm','closeConfirm'])p[name]=proto[name];
+    const anchor=r.querySelector('.v41-card');Object.assign(anchor.dataset,{vegaRoom:'A',vegaEntity:'light.color',originRoom:'0'});p._popup.open(d,anchor);
+    """.replace("light.color",entity))
+                        self.settled(page)
+                        before=page.evaluate('vegaFixture.root.querySelector(".vega-modal-backdrop").dataset.mode')
+                        self.assertEqual('wallpaper',before)
+                        page.locator(selector).click();self.settled(page)
+                        self.assertEqual('Light off?',page.locator('#confirm-title').text_content())
+                        self.assertEqual(['confirm'],page.evaluate('vegaFixture.panel._surface.activeNames()'))
+                        self.assertEqual(before,page.evaluate('vegaFixture.root.querySelector(".vega-modal-backdrop").dataset.mode'))
+                        self.assertEqual(0,page.evaluate('vegaFixture.data.calls.length'))
+                        page.evaluate('vegaFixture.panel.closeConfirm()');self.settled(page)
+                        self.assertEqual(0,page.evaluate('vegaFixture.data.calls.length'))
+                        self.assertFalse(page.evaluate('vegaFixture.panel._surface.hasPopup()'))
+                        page.evaluate('vegaFixture.popup.open(vegaFixture.panel.rooms[0].devices[0],vegaFixture.root.querySelector(".v41-card"))');self.settled(page)
+                        page.locator(selector).click();self.settled(page)
+                        page.evaluate('vegaFixture.panel.acceptConfirm();vegaFixture.panel.acceptConfirm()');self.settled(page)
+                        self.assertEqual([{'domain':'light','action':'turn_off','payload':{'entity_id':entity}}],page.evaluate('vegaFixture.data.calls'))
+                        self.assertFalse(errors,errors)
+                    finally:ctx.close()
 
     def load_editor_module(self, page, name, stubs, body):
         source=(FRONT/name).read_text()

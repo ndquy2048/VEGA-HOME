@@ -1,5 +1,12 @@
 # VEGA HOME releases
 
+## 2.1.4 — Dimmer controls and clipped-card transitions
+
+- Integrate the original MDI power icon into brightness-only sliders, with independent power and brightness input, remembered brightness, and an empty OFF fill.
+- Preserve climate card number typography across the morph stage and the dashboard.
+- Morph partially visible cards using their full geometry and a separate rectangular clip for the shell, controls and glyph. Preserve glass sampling and scroll position.
+- Add visual endpoint, input isolation and partial-scroll regression cases. Keep wallpaper timing, device services, saved configuration and idle behavior unchanged.
+
 ## 2.1.3 — Continuous device glyph morph
 
 - Move the original MDI glyph between compatible device-card and popup slots on the existing Surface timeline, retaining native controls and matching badge/thumbnail geometry.

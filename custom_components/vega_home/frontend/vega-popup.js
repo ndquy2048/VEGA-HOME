@@ -1,5 +1,5 @@
 /* VEGA HOME: custom dialogs for lights, fans, climate and simple switches. */
-import {fanCapabilities} from './vega-device-model.js?v=v213c1';
+import {fanCapabilities} from './vega-device-model.js?v=v214c1';
 
 // Display labels are localized; service values remain the original HA values.
 const LIGHT_COLORS = [
@@ -58,7 +58,7 @@ export function installVegaPopup(panel) {
   if (panel._popup) return panel._popup;
   const root = panel.shadowRoot;
   const t = (key, vars) => panel.t(key, vars);
-  const cssName='vega-popup.css',cssURL='/vega_home_static/vega-popup.css?v=v213c1';
+  const cssName='vega-popup.css',cssURL='/vega_home_static/vega-popup.css?v=v214c1';
   panel._surface?.registerStylesheet(cssName,cssURL);
   let pendingOpen=0,waitingOpen=false;
 
@@ -185,7 +185,7 @@ export function installVegaPopup(panel) {
   let busy = false;
   let dragging = false;
   let sliderDrag = null;
-  let lastPointerCommit=null;
+  let lastPointerCommit=null, suppressBrightnessClick=false;
   let sliderPreview = null; // Local latest-value fence against old service ACK / HA push.
   let destroyed = false;
   let token = 0;
@@ -236,6 +236,14 @@ export function installVegaPopup(panel) {
     },2900);
     lastRendered='';render(true);
   }
+  // Remembered brightness and visible dimmer fill are independent: OFF
+  // never erases the remembered native range value. The local intent can
+  // still preview yellow while waiting for HA to report the new ON state.
+  function brightnessFill(value,e=null){
+    const on=e?e.state==='on':dialog.dataset.lightOn==='true';
+    const preview=alive(entity())&&sliderPreview?.kind==='brightness'&&(sliderDrag||busy||queuedCommand||Date.now()<sliderPreview.until);
+    return dialog.dataset.layout!=='brightness-only'||on||preview?clamp(Number(value),1,100)/100:0;
+  }
   function paintRange(kind,value,nodes=null){
     const input=nodes?.input||body.querySelector(`input[data-range="${kind}"]`);
     if(!input)return;
@@ -245,7 +253,9 @@ export function installVegaPopup(panel) {
     const text=display+(kind==='kelvin'?' K':'%');if(output&&output.textContent!==text)output.textContent=text;
     if(kind==='brightness'){
       const fill=nodes?.fill||input.closest('.ap-brightness-control')?.querySelector('.ap-brightness-fill');
-      if(fill)fill.style.transform=`scaleY(${clamp(Number(value),1,100)/100})`;
+      if(fill){const fraction=brightnessFill(value);fill.style.transform=`scaleY(${fraction})`;
+        if(dialog.dataset.layout==='brightness-only')input.closest('.ap-brightness-control')?.toggleAttribute('data-fill-active',fraction>0);}
+
     }
   }
   const rawStamp=e=>JSON.stringify([e?.state,e?.last_updated,e?.last_changed,e?.attributes?.brightness,e?.attributes?.percentage,e?.attributes?.color_temp_kelvin]);
@@ -477,28 +487,29 @@ export function installVegaPopup(panel) {
         </button>
       </section>`;
     }
-    const slider = dim ? `<div class="ap-brightness-control">
+    const dimmerOnly=dim&&!selection;
+    const active=e?.state==='on';
+    const power=dimmerOnly?`<button type="button" class="ap-dimmer-power" data-action="power" data-value="${active?'off':'on'}"
+          aria-pressed="${active}" aria-label="${escapeHTML(t(active?'popup.turnOff':'popup.turnOn'))}" ${enabled?'':'disabled'}>
+          <span class="ap-dimmer-glyph" aria-hidden="true">${popupIcon(body.querySelector('.ap-dimmer-glyph'))}</span>
+        </button>`:'';
+    const fraction=dimmerOnly?brightnessFill(pct,e):pct/100;
+    const slider = dim ? `<div class="ap-brightness-control"${dimmerOnly&&fraction>0?' data-fill-active':''}>
       <div class="ap-brightness-title"><span>${escapeHTML(t('popup.brightness'))}</span>
         <output data-output="brightness">${pct}%</output></div>
       <div class="ap-brightness-shell">
-        <div class="ap-brightness-fill" aria-hidden="true" style="transform:scaleY(${pct/100})"></div>
-        <svg class="ap-brightness-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        <div class="ap-brightness-fill" aria-hidden="true" style="transform:scaleY(${fraction})"></div>
+        ${dimmerOnly?'':`<svg class="ap-brightness-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
           stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/>
-          <path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l-1.42 1.42"/></svg>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l-1.42 1.42"/></svg>`}
         <input id="ap-brightness" class="ap-brightness-slider" type="range" data-range="brightness"
           min="1" max="100" step="1" value="${pct}"
           aria-label="${escapeHTML(t('popup.brightness'))}" ${enabled?'':'disabled'}>
+        ${power}
       </div>
     </div>` : '';
     if (!slider && !selection) return `<p class="ap-note">${escapeHTML(t('popup.lightSwitchNote'))}</p>`;
-    if(dim && !selection){
-      const active=e?.state==='on';
-      return `<div class="ap-dimmer-only">${slider}
-        <button type="button" class="ap-dimmer-power" data-action="power" data-value="${active?'off':'on'}"
-          aria-pressed="${active}" aria-label="${escapeHTML(t(active?'popup.turnOff':'popup.turnOn'))}" ${enabled?'':'disabled'}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 2v9M5.5 5.8a9 9 0 1 0 13 0"/></svg>
-        </button></div>`;
-    }
+    if(dimmerOnly)return `<div class="ap-dimmer-only">${slider}</div>`;
     return `<div class="ap-light-layout${!dim ? ' ap-light-no-dimmer' : ''}">
       ${slider}<div class="ap-light-options">${selection}</div></div>`;
   }
@@ -540,7 +551,11 @@ export function installVegaPopup(panel) {
     // three pieces — thumb/input, text and fill — are owned by the local value.
     // Patching the parent style first caused the visible 52→83→52 flash.
     if (existing.matches('.ap-brightness-control') && sliderPreview?.kind==='brightness' &&
-        (sliderDrag?.kind==='brightness'||busy||queuedCommand||Date.now()<sliderPreview.until))return;
+        (sliderDrag?.kind==='brightness'||busy||queuedCommand||Date.now()<sliderPreview.until)){
+      const oldPower=existing.querySelector('.ap-dimmer-power'),newPower=next.querySelector('.ap-dimmer-power');
+      if(oldPower&&newPower)reconcileNode(oldPower,newPower);
+      return;
+    }
     if(panel._surface?.ownsGlyph?.(existing))return; // Surface owns only decorative slot children.
     const oldAttrs = [...existing.attributes];
     for (const attr of oldAttrs) {
@@ -595,7 +610,7 @@ export function installVegaPopup(panel) {
     const modes=colorModes(attrs);
     const brightnessOnly=!binary&&kind==='light'&&view==='main'&&supportsDimming(attrs)&&
       !modes.some(mode=>['color_temp','hs','xy','rgb','rgbw','rgbww','xy_color'].includes(mode));
-    const expectedSlot=binary?body.querySelector('.ap-binary-thumb'):kind==='light'&&!isColor&&!brightnessOnly?headerLightIcon:kind==='fan'&&!binary?body.querySelector('.ap-power-row .ap-device-icon'):null;
+    const expectedSlot=binary?body.querySelector('.ap-binary-thumb'):brightnessOnly?body.querySelector('.ap-dimmer-glyph'):kind==='light'&&!isColor?headerLightIcon:kind==='fan'&&!binary?body.querySelector('.ap-power-row .ap-device-icon'):null;
     const serial=token;
     if(panel._surface?.prepareGlyphRender?.(overlay,expectedSlot,sourceAnchor,panel.deviceIconName?.(current)?.replace(/^mdi:/,''),e?.state==='on',()=>{if(serial===token&&current)render(true);})===false){binary=dialog.dataset.layout==='binary';return;}
     lastRendered = signature;
@@ -638,7 +653,7 @@ export function installVegaPopup(panel) {
     panel.pruneFanRotors?.();
   }
 
-  function glyphSlot(){return dialog.dataset.layout==='binary'?body.querySelector('.ap-binary-thumb'):dialog.dataset.layout==='brightness-only'?null:kind==='light'&&view==='main'?headerLightIcon:kind==='fan'?body.querySelector('.ap-power-row .ap-device-icon'):null;}
+  function glyphSlot(){return dialog.dataset.layout==='binary'?body.querySelector('.ap-binary-thumb'):dialog.dataset.layout==='brightness-only'?body.querySelector('.ap-dimmer-glyph'):kind==='light'&&view==='main'?headerLightIcon:kind==='fan'?body.querySelector('.ap-power-row .ap-device-icon'):null;}
   function paintedTarget(){return dialog.dataset.layout==='binary'?body.querySelector('.ap-binary-toggle'):dialog.dataset.layout==='brightness-only'?body.querySelector('.ap-brightness-shell'):dialog;}
   function sourceEntry(){
     const entries=panel.deviceEntries?.()||[];
@@ -733,6 +748,7 @@ export function installVegaPopup(panel) {
         else if(panel.confirmOff(entry.index,returnAnchor())!==false)close(true);
         return;
       }
+      if(domain==='light'&&dialog.dataset.layout==='brightness-only'){cancelBrightness();sliderPreview=null;clearTimeout(previewTimer);dragging=false;}
       if(value==='on')void service(domain,binary?'turn_on':'restore');
       else if(domain==='climate')void service('climate','set_hvac_mode',{hvac_mode:'off'});
       else void service(domain,'turn_off');
@@ -779,6 +795,7 @@ export function installVegaPopup(panel) {
   function click(event) {
     event.stopPropagation();
     if (!current||!picker.hidden||overlay.inert)return;
+    if(suppressBrightnessClick&&event.detail!==0){suppressBrightnessClick=false;return;}
     if(event.target.closest('button[data-v41-select]')){
       const b=event.target.closest('button[data-v41-select]');
       if(!b.disabled){event.stopPropagation();picker._sourceButton=b;openPicker(b.dataset.v41Select);}return;
@@ -786,6 +803,7 @@ export function installVegaPopup(panel) {
     if (event.target===overlay || event.target.closest('.ap-close') ||
       (binary&&!event.target.closest('.ap-binary-toggle'))) {close();return;}
     const target = event.target.closest('button[data-action]');
+    if(sliderDrag?.kind==='brightness'&&target?.matches('.ap-dimmer-power'))return;
     if (!target || target.disabled || !current) return;
     perform(target.dataset.action,target.dataset.value);
   }
@@ -809,6 +827,8 @@ export function installVegaPopup(panel) {
   function brightnessPointerDown(event){
     const shell=event.target.closest('.ap-brightness-shell');
     if(!shell||event.button>0||sliderDrag)return;
+    suppressBrightnessClick=false;
+    if(event.target.closest('.ap-dimmer-power'))return;
     const slider=shell.querySelector('input[data-range="brightness"]');
     if(!slider||slider.disabled||!current||overlay.inert||!alive(entity()))return;
     event.preventDefault();event.stopPropagation();
@@ -833,6 +853,7 @@ export function installVegaPopup(panel) {
     const drag=sliderDrag;
     if(!drag||drag.kind!=='brightness'||drag.id!==event.pointerId)return;
     event.preventDefault();event.stopPropagation();
+    suppressBrightnessClick=true;
     if(event.type==='pointerup')brightnessPointerMove(event);
     cancelBrightness();
     if(event.type!=='pointerup'||!alive(entity())){
@@ -967,6 +988,8 @@ export function installVegaPopup(panel) {
       if(buttons.length&&(index<0||(event.shiftKey?index===0:index===buttons.length-1))){event.preventDefault();buttons[event.shiftKey?buttons.length-1:0].focus();}
     }
   }
+  const resetBrightnessClick=()=>{if(!sliderDrag)suppressBrightnessClick=false;};
+  overlay.addEventListener('pointerdown',resetBrightnessClick,true);
   overlay.addEventListener('click',click);
   body.addEventListener('input',input);
   body.addEventListener('change',change);
@@ -1012,7 +1035,7 @@ export function installVegaPopup(panel) {
       const item=sourceAnchor?.dataset?.originRoom,room=item!==undefined?panel.rooms?.[Number(item)]:null;
       sourceIdentity=room?{entity:d.entity_id,room:room.name,area:room.area_id,home:panel.room===-1,user:panel._hass?.user?.id,entry:panel._panelInfo?.config?.entry_id,tab:panel.tab}:null;
       current = d; kind = type; binary=false;ownerUser=panel._hass?.user?.id;ownerEntry=panel._panelInfo?.config?.entry_id;
-      token++;lastPointerCommit=null; busy=false; dragging=false;sliderDrag=null;sliderPreview=null; view='main';wheelActive=false;lastRendered=''; errorText='';
+      token++;lastPointerCommit=null;suppressBrightnessClick=false; busy=false; dragging=false;sliderDrag=null;sliderPreview=null; view='main';wheelActive=false;lastRendered=''; errorText='';
       title.textContent=panel.deviceName(d) || d.entity_id;
       overlay.hidden=false;overlay.classList.add('ap-visible');overlay.inert=true;
       body.scrollTop=0;panel.rememberDeviceState?.(current.entity_id);render(true);
@@ -1045,6 +1068,7 @@ export function installVegaPopup(panel) {
       panel._surface?.close('device');
       ++token;cancelBrightness();clearTimeout(optimisticTimer);clearTimeout(previewTimer);
       clearTimeout(pickerCloseTimer);
+      overlay.removeEventListener('pointerdown',resetBrightnessClick,true);
       overlay.removeEventListener('click',click);
       body.removeEventListener('input',input);
       body.removeEventListener('change',change);

@@ -364,7 +364,7 @@
 }
 :host .v41-grid .card.v41-card.device-type-climate .climate-current{
   display:block;font-size:var(--vega-temp,34px)!important;line-height:1.04!important;
-  font-weight:780!important;letter-spacing:-.055em!important;color:#fff!important;white-space:nowrap!important;
+  font-weight:780!important;letter-spacing:-.055em!important;font-variant-numeric:tabular-nums;color:#fff!important;white-space:nowrap!important;
 }
 :host .v41-grid .card.v41-card.device-type-climate.on .climate-current{color:#fa8730!important;}
 :host .v41-grid .card.v41-card.device-type-climate.on[data-hvac-mode="cool"] .climate-current{color:#08aada!important;}
@@ -420,3 +420,5 @@
 :host .vega-glyph-flight,:host .vega-glyph-badge-flight{position:fixed;left:0;top:0;pointer-events:none;transform-origin:center;box-sizing:border-box;}
 :host .vega-glyph-flight{display:grid;place-items:center;}
 :host .vega-glyph-flight .vega-device-glyph{background:currentColor;-webkit-mask:var(--vega-device-svg) center / contain no-repeat;mask:var(--vega-device-svg) center / contain no-repeat;}
+
+:host .vega-glyph-clip{position:fixed;inset:0;pointer-events:none;}
