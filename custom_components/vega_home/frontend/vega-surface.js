@@ -180,17 +180,169 @@ export function installVegaSurface(panel) {
   // A lease keeps the ORIGINAL card node alive as the popup's painted shell.
   // Only a layout placeholder remains in Home. The real popup controls retain
   // their DOM/listeners and are painted over the shell, not a cloned dialog.
-  const leases=new Map();
-  function lift(overlay,node,target){
+  const leases=new Map(),glyphOwners=new WeakMap();
+  // Only the decorative glyph travels. The actual button/track remains in its
+  // original DOM and keeps its event handlers, accessibility and state.
+  const glyphIn=slot=>slot?.querySelector('.vega-device-glyph[data-mdi]');
+  function glyphMetrics(slot,glyph=glyphIn(slot)){
+    if(!slot?.isConnected||!glyph?.isConnected)return null;
+    const r=glyph.getBoundingClientRect(),b=slot.getBoundingClientRect(),c=getComputedStyle(glyph),sc=getComputedStyle(slot);
+    if(!r.width||!r.height||!b.width||!b.height||sc.display==='none'||sc.visibility==='hidden'||!glyph.dataset.mdi)return null;
+    // A rotating square has a larger bounding box, but its center is unchanged.
+    const size=Math.min(parseFloat(c.width)||r.width,parseFloat(c.height)||r.height);
+    return {x:r.left+r.width/2,y:r.top+r.height/2,size,color:c.color,opacity:Number(sc.opacity),badge:{left:b.left,top:b.top,width:b.width,height:b.height,borderRadius:sc.borderRadius,backgroundColor:sc.backgroundColor}};
+  }
+  function targetGlyphMetrics(slot){
+    if(!slot)return null;
+    if(!slot.matches('.ap-binary-thumb'))return glyphMetrics(slot);
+    // An already-used binary popup can have a native thumb transition from
+    // its previous state. Measure the settled ON/OFF destination, not its
+    // track center or an old intermediate transform.
+    const value=slot.style.getPropertyValue('transition'),priority=slot.style.getPropertyPriority('transition');
+    slot.style.setProperty('transition','none','important');
+    const metrics=glyphMetrics(slot);
+    value?slot.style.setProperty('transition',value,priority):slot.style.removeProperty('transition');
+    return metrics;
+  }
+  const glyphNode=g=>g?.parentElement?.classList.contains('vega-fan-rotor')?g.parentElement:g;
+  function placeholder(node){const el=document.createElement('span');el.className='vega-glyph-slot';el.setAttribute('aria-hidden','true');const c=getComputedStyle(node);Object.assign(el.style,{display:'block',width:c.width,height:c.height,flex:'none',visibility:'hidden'});return el;}
+  function moveGlyph(g,parent,before=null,flight=false){
+    const rotor=g.node!==g.glyph?g.node:null;
+    const spin=rotor?.getAnimations().find(a=>a.animationName==='vega-fan-rotor');
+    const phase=spin?.currentTime;
+    const timing=spin?.effect?.getTiming();
+    if(flight&&spin){rotor.style.setProperty('animation','vega-fan-rotor '+timing.duration+'ms linear infinite');}
+    if(!flight&&rotor)rotor.style.removeProperty('animation');
+    // Prefer state-preserving moves when available; restore CSS phase on the
+    // Safari-compatible insertBefore path as well.
+    if(parent.moveBefore&&g.node.isConnected&&parent.isConnected){try{parent.moveBefore(g.node,before);}catch(_){parent.insertBefore(g.node,before);}}else parent.insertBefore(g.node,before);
+    if(rotor&&phase!=null){const next=rotor.getAnimations().find(a=>a.animationName==='vega-fan-rotor');if(next)try{next.currentTime=phase;}catch(_){} }
+  }
+  function badgePaint(slot,hide,g){
+    if(!slot)return;
+    if(hide){if(!g.paint.has(slot))g.paint.set(slot,[slot.style.getPropertyValue('background-color'),slot.style.getPropertyPriority('background-color'),slot.style.getPropertyValue('transition'),slot.style.getPropertyPriority('transition')]);slot.style.setProperty('transition','none','important');slot.style.setProperty('background-color','transparent','important');}
+    else if(g.paint.has(slot)){const [v,p,t,tp]=g.paint.get(slot);v?slot.style.setProperty('background-color',v,p):slot.style.removeProperty('background-color');getComputedStyle(slot).backgroundColor;t?slot.style.setProperty('transition',t,tp):slot.style.removeProperty('transition');g.paint.delete(slot);}
+  }
+  function setupGlyph(lease,slot,source,from,to){
+    const a=glyphIn(source),b=glyphIn(slot),node=glyphNode(a),native=glyphNode(b);
+    if(!a||!b||a.dataset.mdi!==b.dataset.mdi||!from||!to||!node||!native||(node===a)!==(native===b))return null;
+    const sourceMark=placeholder(node),targetMark=placeholder(native);
+    node.before(sourceMark);native.before(targetMark);native.remove();
+    const g={glyph:a,node,native,source,slot,sourceMark,targetMark,from,to,paint:new Map(),carrier:null,badge:null,temporary:null};
+    lease.glyph=g;glyphOwners.set(slot,lease);panel.pruneFanRotors?.();return g;
+  }
+  function clearFlight(g){
+    if(g.temporary){for(const [n,props] of g.temporary)for(const [key,value,priority] of props)value?n.style.setProperty(key,value,priority):n.style.removeProperty(key);g.temporary=null;}
+    g.carrier?.remove();g.badge?.remove();g.carrier=g.badge=null;
+    for(const slot of [...g.paint.keys()])badgePaint(slot,false,g);
+  }
+  function releaseGlyph(lease){
+    const g=lease?.glyph;if(!g)return;
+    lease.glyph=null;glyphOwners.delete(g.slot);
+    if(g.sourceMark.parentNode===g.source)moveGlyph(g,g.source,g.sourceMark);
+    else g.node.remove();
+    if(g.slot.isConnected){if(g.targetMark.parentNode===g.slot)g.slot.insertBefore(g.native,g.targetMark);else g.slot.append(g.native);}
+    g.sourceMark.remove();g.targetMark.remove();clearFlight(g);
+  }
+  function settleGlyph(lease){
+    const g=lease?.glyph;if(!g)return;
+    if(g.node.parentNode===g.slot){clearFlight(g);return;}
+    if(!g.slot.isConnected||!g.targetMark.isConnected){releaseGlyph(lease);return;}
+    moveGlyph(g,g.slot,g.targetMark);g.targetMark.remove();clearFlight(g);
+    // Keep a non-painting marker at the source. The original icon is now the
+    // popup's actual glyph, rather than a separate cross-faded template.
+  }
+  function ownsGlyph(slot){return !!slot&&glyphOwners.has(slot);}
+  function afterMotion(overlay,callback){
+    if(motion?.overlay!==overlay||!motion.opening)return false;
+    motion.after.set(overlay,callback);return true;
+  }
+  function prepareGlyphRender(overlay,slot,anchor,mdi=null,checked=null,deferred=null){
+    const l=leases.get(overlay),g=l?.glyph;if(!g)return true;
+    const toggle=g.slot.closest('.ap-binary-toggle');
+    const changed=(anchor!==undefined&&anchor!==l.node)||slot!==g.slot||(mdi&&g.glyph.dataset.mdi!==mdi);
+    const thumbChanged=toggle&&checked!==null&&toggle.getAttribute('aria-checked')!==String(checked);
+    // Geometry-affecting HA updates during the inert opening phase are painted
+    // at its handoff. No new animation group or early completion is needed.
+    if((changed||thumbChanged)&&anchor===l.node&&deferred&&afterMotion(overlay,deferred))return false;
+    if(changed){motion?.finish?.();releaseGlyph(l);}
+    return true;
+  }
+  function refreshGlyph(overlay,slot,anchor,entity){
+    const lease=leases.get(overlay);if(motion||!lease||!lease.allowGlyph||lease.glyph||!slot||(anchor!==undefined&&anchor!==lease.node)||(entity&&lease.node.dataset.vegaEntity&&lease.node.dataset.vegaEntity!==entity))return;
+    const source=lease.original.querySelector('.symbol[data-device-toggle]');
+    const from=glyphMetrics(source),to=targetGlyphMetrics(slot);
+    if(!from||!to)return;
+    // A view (e.g. color wheel or artwork) may have temporarily had no matching
+    // icon. Reclaim a compatible slot once it is shown again, without replaying
+    // the opening animation. Recompute the return geometry at close.
+    const card=lease.node.getBoundingClientRect(),origin=lease.slot.getBoundingClientRect();
+    const dx=origin.left-card.left,dy=origin.top-card.top;
+    from.x+=dx;from.y+=dy;from.badge.left+=dx;from.badge.top+=dy;
+    if(setupGlyph(lease,slot,source,from,to))settleGlyph(lease);
+  }
+  function glyphFrame(m,base){return {transform:`translate(${m.x-base/2}px,${m.y-base/2}px) scale(${m.size/base})`,color:m.color,opacity:m.opacity};}
+  function badgeFrame(m){const b=m.badge;return {left:`${b.left}px`,top:`${b.top}px`,width:`${b.width}px`,height:`${b.height}px`,borderRadius:b.borderRadius,backgroundColor:b.backgroundColor,opacity:m.opacity};}
+  function currentGlyph(g){
+    if(!g?.carrier)return null;
+    const r=g.carrier.getBoundingClientRect(),c=getComputedStyle(g.carrier),b=g.badge?.getBoundingClientRect(),bc=g.badge&&getComputedStyle(g.badge);
+    return {x:r.left+r.width/2,y:r.top+r.height/2,size:r.width,color:c.color,opacity:Number(c.opacity),badge:b?{left:b.left,top:b.top,width:b.width,height:b.height,borderRadius:bc.borderRadius,backgroundColor:bc.backgroundColor}:g.from.badge};
+  }
+  function sourceDestination(lease,g,to){
+    // Measure the updated source material with transitions disabled, without
+    // a painted intermediate frame. The carrier still owns the visible badge.
+    const saved=g.paint.get(g.source);
+    if(saved){saved[0]?g.source.style.setProperty('background-color',saved[0],saved[1]):g.source.style.removeProperty('background-color');}
+    const r=g.sourceMark.getBoundingClientRect(),b=g.source.getBoundingClientRect(),card=lease.node.getBoundingClientRect(),c=getComputedStyle(g.source);
+    // Source original retains its grid layout, independent of the lifted shell.
+    const dx=to.left-card.left,dy=to.top-card.top;
+    const result={...g.from,x:r.left+r.width/2+dx,y:r.top+r.height/2+dy,color:c.color,opacity:Number(c.opacity),badge:{left:b.left+dx,top:b.top+dy,width:b.width,height:b.height,borderRadius:c.borderRadius,backgroundColor:c.backgroundColor}};
+    if(saved)g.source.style.setProperty('background-color','transparent','important');
+    return result;
+  }
+  function flyGlyph(lease,opening,start,to,animate){
+    const g=lease.glyph;if(!g)return;
+    if(!opening&&(!to||lease.returnTile||Math.abs(to.width-lease.from.width)>2||Math.abs(to.height-lease.from.height)>2)){
+      // A responsive layout may change the source glyph size/placement. The
+      // shell still has a valid return path, but the old glyph metrics do not.
+      releaseGlyph(lease);return;
+    }
+    const from=start.glyph&&start.node===lease.node?start.glyph:opening&&g.source.contains(g.node)?g.from:glyphMetrics(g.slot,g.glyph);
+    if(!opening&&g.slot.contains(g.node)&&from)g.to=from;
+    const end=opening?g.to:sourceDestination(lease,g,to);
+    if(!from||!end){releaseGlyph(lease);return;}
+    const base=g.from.size;
+    if(!g.carrier){
+      g.carrier=document.createElement('div');g.carrier.className='vega-glyph-flight';g.carrier.setAttribute('aria-hidden','true');g.carrier.inert=true;
+      Object.assign(g.carrier.style,{width:`${base}px`,height:`${base}px`,zIndex:String((Number(getComputedStyle(lease.overlay).zIndex)||200)+1)});
+      root.append(g.carrier);
+      const nodes=[...new Set([g.node,g.glyph])];g.temporary=nodes.map(n=>[n,['width','height','display','color'].map(key=>[key,n.style.getPropertyValue(key),n.style.getPropertyPriority(key)])]);
+      for(const n of nodes){n.style.setProperty('width',`${base}px`);n.style.setProperty('height',`${base}px`);n.style.setProperty('display','block');n.style.setProperty('color','inherit');}
+      // Keep the target's layout while the glyph is outside the slot.
+      if(g.node.parentNode===g.slot&&!g.targetMark.isConnected)g.node.before(g.targetMark);
+      moveGlyph(g,g.carrier,null,true);
+      // Transfer the badge only for two genuine background roles. Media art
+      // and transparent HomePod fallback retain their original surfaces.
+      if(g.slot.matches('.ap-binary-thumb,.ap-device-icon,.ap-header-light-icon')){
+        g.badge=document.createElement('div');g.badge.className='vega-glyph-badge-flight';g.badge.setAttribute('aria-hidden','true');g.badge.inert=true;g.badge.style.zIndex=g.carrier.style.zIndex;
+        root.insertBefore(g.badge,g.carrier);
+      }
+    }
+    if(g.badge){badgePaint(g.source,true,g);badgePaint(g.slot,true,g);Object.assign(g.badge.style,badgeFrame(end));animate(g.badge,[badgeFrame(from),badgeFrame(end)]);}
+    Object.assign(g.carrier.style,glyphFrame(end,base));animate(g.carrier,[glyphFrame(from,base),glyphFrame(end,base)]);
+  }
+  function lift(overlay,node,target,glyphSlot,glyphEntity){
     if(!node?.matches('.v41-card')||!app()?.contains(node)||!visible(node)||!target)return null;
     const from=snapshot(node),to=snapshot(target);if(!from||!to)return null;
+    const allowGlyph=!node.dataset.vegaEntity||node.dataset.vegaEntity===glyphEntity;
+    const source=node.querySelector('.symbol[data-device-toggle]'),glyphFrom=allowGlyph?glyphMetrics(source):null,glyphTo=allowGlyph?targetGlyphMetrics(glyphSlot):null;
     const css=getComputedStyle(node),slot=document.createElement('div'),stage=document.createElement('div'),original=document.createElement('div');
     slot.className='vega-morph-slot';slot.setAttribute('aria-hidden','true');
     Object.assign(slot.style,{gridRow:css.gridRow,gridColumn:css.gridColumn,minWidth:'0',minHeight:'0',alignSelf:css.alignSelf,justifySelf:css.justifySelf});
     stage.className='vega-morph-stage v41-grid';stage.setAttribute('aria-hidden','true');stage.inert=true;
     stage.style.zIndex=String((Number(getComputedStyle(overlay).zIndex)||200)-1);
     for(const key of ['tile','row','pad','icon','glyph','title','status','temp'])stage.style.setProperty('--vega-'+key,css.getPropertyValue('--vega-'+key));
-    const lease={node,slot,stage,original,overlay,target:null,from,to,style:node.getAttribute('style'),inert:node.inert,aria:node.getAttribute('aria-hidden'),observer:null};
+    const lease={node,slot,stage,original,overlay,target:null,from,to,allowGlyph,style:node.getAttribute('style'),inert:node.inert,aria:node.getAttribute('aria-hidden'),observer:null};
     // Two paint contributions inside the SAME card, not cloned cards. Preserve
     // the complete source gradient and glass at lift/return. The local glass
     // contribution fades out while the popup material takes over.
@@ -206,6 +358,7 @@ export function installVegaSurface(panel) {
     node.classList.add('vega-morph-card');node.inert=true;node.setAttribute('aria-hidden','true');
     Object.assign(node.style,shapeStyle(from));leases.set(overlay,lease);
     bindTarget(lease,target,to);
+    if(glyphFrom&&glyphTo)setupGlyph(lease,glyphSlot,source,glyphFrom,glyphTo);
     return lease;
   }
   function bindTarget(lease,target,measured=null){
@@ -236,7 +389,7 @@ export function installVegaSurface(panel) {
   }
   function release(lease){
     if(!lease||leases.get(lease.overlay)!==lease)return;
-    leases.delete(lease.overlay);lease.observer?.disconnect();lease.target?.classList.remove('vega-morph-target');lease.returnTile?.classList.remove('vega-morph-destination');
+    releaseGlyph(lease);leases.delete(lease.overlay);lease.observer?.disconnect();lease.target?.classList.remove('vega-morph-target');lease.returnTile?.classList.remove('vega-morph-destination');
     const {node,slot,stage,original}=lease;
     while(original.firstChild)node.insertBefore(original.firstChild,original);original.remove();
     lease.sourcePaint.remove();lease.targetPaint.remove();
@@ -258,6 +411,7 @@ export function installVegaSurface(panel) {
       const r=lease.slot.getBoundingClientRect();
       let material=lease.from;
       if(panel.prepareMorphReturn?.(lease.node)){
+        if(lease.glyph?.node.matches('.vega-fan-rotor'))panel.syncFanRotor?.(lease.glyph.node,lease.node.classList.contains('unavailable')?'unavailable':lease.node.classList.contains('on')?'on':'off');
         // Measure original material in its ordinary CSS role, not the
         // transparent lifted shell. Synchronous; the cover is still above
         // Home and the same original node is restored before the next paint.
@@ -279,7 +433,7 @@ export function installVegaSurface(panel) {
     const old=motion,cover=wallpaperCover();
     const start={opacity:backdrop.hidden?0:Number(getComputedStyle(backdrop).opacity),cover:cover?Number(getComputedStyle(cover).opacity):0,
       overlay:old?.overlay,overlayOpacity:old?.overlay?Number(getComputedStyle(old.overlay).opacity):null,
-      node:old?.lease?.node,shape:snapshot(old?.lease?.node),originalOpacity:old?.lease?Number(getComputedStyle(old.lease.original).opacity):null,
+      node:old?.lease?.node,shape:snapshot(old?.lease?.node),glyph:currentGlyph(old?.lease?.glyph),originalOpacity:old?.lease?Number(getComputedStyle(old.lease.original).opacity):null,
       sourceOpacity:old?.lease?Number(getComputedStyle(old.lease.sourcePaint).opacity):null,
       targetOpacity:old?.lease?Number(getComputedStyle(old.lease.targetPaint).opacity):null};
     if(old){motion=null;clearTimeout(old.watchdog);for(const a of old.animations)a.cancel();if(old.overlay!==nextOverlay)old.cleanup?.(true);}
@@ -311,7 +465,7 @@ export function installVegaSurface(panel) {
     const home=app(),cover=wallpaperCover(),endOpacity=opening||keepBackdrop?1:0;
     const duration=instant||reduce()?0:presentation?(keepBackdrop?180:opening?400:340):235;
     const easing='cubic-bezier(.25,.1,.25,1)';
-    const animations=[],group={animations,lease:null,cleanup:null,watchdog:0,owner,finish:null};motion=group;
+    const animations=[],group={animations,lease:null,cleanup:null,watchdog:0,owner,opening,after:new Map(),finish:null};motion=group;
     function animate(node,frames,options={}){
       if(!node||!duration)return;
       const a=node.animate(frames,{duration,easing,fill:'both',...options});animations.push(a);
@@ -337,12 +491,15 @@ export function installVegaSurface(panel) {
       if(opening)overlay.hidden=false;
       let lease=leases.get(overlay);
       if(opening&&lease&&anchor!==lease.node){release(lease);lease=null;}
-      if(opening&&!lease&&!instant)lease=lift(overlay,anchor,target);
+      if(opening&&!lease&&!instant)lease=lift(overlay,anchor,target,presentation.glyphSlot,presentation.glyphEntity);
       if(lease){
         if(opening){lease.returnTile?.classList.remove('vega-morph-destination');lease.returnTile=null;bindTarget(lease,target);}
         group.lease=lease;
         const from=start.node===lease.node&&start.shape?start.shape:opening?lease.from:snapshot(lease.node);
+        if(!opening&&lease.glyph?.slot.matches('.ap-binary-thumb,.ap-device-icon,.ap-header-light-icon'))badgePaint(lease.glyph.source,true,lease.glyph);
         const to=opening?lease.to:returnNode(lease,anchor);
+        if(!opening&&to)Object.assign(lease.original.style,{width:`${to.width}px`,height:`${to.height}px`});
+        if(lease.glyph)flyGlyph(lease,opening,start,to,animate);
         const previousOpacity=start.overlay===overlay?start.overlayOpacity:null;
         if(from&&to){
           const beginShape=shapeStyle(from),endShape=shapeStyle(to);
@@ -359,7 +516,6 @@ export function installVegaSurface(panel) {
           animate(lease.targetPaint,[{opacity:fromTarget},{opacity:opening?1:0}]);
           const contentStart=start.node===lease.node&&start.originalOpacity!==null?start.originalOpacity:opening?1:0;
           const contentEnd=opening?0:1;
-          if(!opening)Object.assign(lease.original.style,{width:`${to.width}px`,height:`${to.height}px`});
           lease.original.style.opacity=String(contentEnd);
           animate(lease.original,opening?[{opacity:contentStart},{opacity:0,offset:.45},{opacity:0}]:[{opacity:contentStart},{opacity:0,offset:.45},{opacity:1}]);
           // Overlay paint is suppressed on the actual target. Only the real
@@ -369,7 +525,7 @@ export function installVegaSurface(panel) {
           // Origin disappeared or is clipped: don't fly to another tile.
           animate(lease.node,[{opacity:1},{opacity:0}]);animate(overlay,[{opacity:previousOpacity??1},{opacity:0}]);
         }
-        group.cleanup=()=>{if(!opening){overlay.hidden=true;overlay.inert=true;release(lease);}else{overlay.inert=false;lease.original.style.opacity='0';}};
+        group.cleanup=()=>{if(!opening){overlay.hidden=true;overlay.inert=true;release(lease);}else{settleGlyph(lease);overlay.inert=false;lease.original.style.opacity='0';}};
       }else{
         const previousOpacity=start.overlay===overlay?start.overlayOpacity:null;
         animate(overlay,opening?[{opacity:previousOpacity??0},{opacity:1}]:[{opacity:previousOpacity??1},{opacity:0}]);
@@ -387,6 +543,7 @@ export function installVegaSurface(panel) {
       }
       for(const a of animations)a.cancel();
       if(opening&&group.lease){const target=group.lease.pendingTarget||group.lease.target;group.lease.pendingTarget=null;refreshPresentation(group.overlay,target,true);}
+      for(const callback of group.after.values())callback();
       syncInert();done?.();
     };
     group.finish=finish;
@@ -448,6 +605,6 @@ export function installVegaSurface(panel) {
   window.addEventListener('resize',settle);document.addEventListener('visibilitychange',visibility);
   motionPreference?.addEventListener?.('change',settle);
   function destroy(){disposed=true;for(const r of sheets.values())r.cancel?.();sheets.clear();window.removeEventListener('keydown',escapeDuringMotion,true);window.removeEventListener('resize',settle);document.removeEventListener('visibilitychange',visibility);motionPreference?.removeEventListener?.('change',settle);++epoch;interrupt();for(const lease of [...leases.values()])release(lease);active.clear();transient.clear();clearTimeout(idleTimer);++idleEpoch;for(const type of activityEvents)root.removeEventListener(type,activity,{capture:true});clearDashboardBlur();app()?.querySelector(':scope > .vega-wallpaper-cover')?.remove();backdrop.hidden=true;backdrop.remove();syncInert();if(panel._surface===api)panel._surface=null;}
-  const api={open,close,track,untrack,hasPopup,hasModal,armPopupIdle,destroy,restoreFocus,syncInert,registerStylesheet,awaitStyles,releaseStylesheet,refreshPresentation,anchorSlot:node=>[...leases.values()].find(l=>l.node===node)?.slot||null,isAnimating:()=>!!motion,settleMotion:settle,activeNames:()=>[...active.keys()]};
+  const api={open,close,track,untrack,hasPopup,hasModal,armPopupIdle,destroy,restoreFocus,syncInert,registerStylesheet,awaitStyles,releaseStylesheet,refreshPresentation,refreshGlyph,ownsGlyph,prepareGlyphRender,afterMotion,anchorSlot:node=>[...leases.values()].find(l=>l.node===node)?.slot||null,isAnimating:()=>!!motion,settleMotion:settle,activeNames:()=>[...active.keys()]};
   return api;
 }

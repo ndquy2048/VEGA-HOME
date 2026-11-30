@@ -346,7 +346,7 @@ export const DEFAULT_WORDS={
   "media.playWaiting": "Waiting for the speaker to play…",
   "media.playTimeout": "The speaker has not reported playback.",
   "music.lockUnavailable": "Music is playing. The lock screen could not open.",
-  "footer.inspired": "VEGA HOME • 2.1.2",
+  "footer.inspired": "VEGA HOME • 2.1.3",
   "theme.auto": "Automatic by time",
   "theme.light": "Light mode",
   "theme.dark": "Dark mode",

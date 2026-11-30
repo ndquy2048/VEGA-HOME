@@ -130,6 +130,215 @@ class BrowserPopupTests(unittest.TestCase):
     def settled(self,page):
         page.wait_for_function('!vegaFixture.panel._surface.isAnimating()',timeout=3000)
 
+    def real_mdi_fixture(self,page):
+        # Actual shipped MDI renderer and vector data, including offline runs.
+        if OFFLINE:
+            data=(FRONT/'vega-mdi-data.js').read_text()
+            data=re.sub(r'\bexport\s+(?=(?:function|const|class|async))','',data)
+            icons=(FRONT/'vega-icons.js').read_text()
+            icons=re.sub(r'^import .*?;\s*$', '', icons, flags=re.MULTILINE)
+            icons=re.sub(r'\bexport\s+(?=(?:function|const|class|async))','',icons)
+            page.evaluate('(src)=>new Function(src)()',data+'\nconst DATA_READY=MDI_READY;\n'+icons.replace('const MDI_READY = DATA_READY','const ICON_READY = DATA_READY')+'\nwindow.testMDI=mdiIconMarkup;')
+        else:
+            page.evaluate("async()=>{window.testMDI=(await import('/vega_home_static/vega-icons.js')).mdiIconMarkup;}")
+        page.evaluate("""()=>{const p=vegaFixture.panel;p.deviceIconName=d=>'mdi:'+({'switch':'television','light':'lightbulb','fan':'fan','media_player':'speaker'}[d.entity_id.split('.')[0]]||'television');p.deviceIcon=d=>testMDI(p.deviceIconName(d),{rotor:d.entity_id.startsWith('fan.')});}""")
+        if OFFLINE:
+            self.load_editor_module(page,'vega-panel.js','',"""window.testPanelPrototype=customElements.get('vega-home').prototype;""")
+        else:
+            page.evaluate("window.testPanelPrototype=customElements.get('vega-home').prototype")
+        page.evaluate("""()=>{const p=vegaFixture.panel;p.tapDevice=testPanelPrototype.tapDevice;p.openDevicePopup=testPanelPrototype.openDevicePopup;p.getDevice=()=>window.testDevice;}""")
+
+    def glyph_card(self,page,entity,on=True):
+        page.evaluate("""([id,on])=>{const f=vegaFixture,p=f.panel,r=f.root;window.testDevice={entity_id:id};
+          if(!f.state[id])f.state[id]={entity_id:id,state:on?'on':'off',attributes:{supported_features:0}};
+          f.state[id].state=on?'on':'off';const card=r.querySelector('.tiles .v41-card');card.classList.toggle('on',on);card.classList.add('device-type-'+id.split('.')[0]);
+          const button=card.querySelector('.symbol');button.dataset.deviceToggle='0';button.innerHTML=p.deviceIcon(testDevice)+'<span class="vega-icon-warning" aria-hidden="true"></span>';
+          window.testCard=card;window.testButton=button;window.testGlyph=button.querySelector('[data-mdi]');window.testRotor=button.querySelector('.vega-fan-rotor');
+          if(!testGlyph)throw Error('Missing real MDI icon');window.testGlyphRect=testGlyph.getBoundingClientRect().toJSON();
+        }""",[entity,on])
+
+    def test_mdi_glyph_identity_and_path(self):
+        """A real MDI node and its native controls survive both directions."""
+        for engine in self.engines:
+            for on in (True,False):
+                with self.subTest(engine=engine,on=on):
+                    ctx,page,errors=self.fixture(engine)
+                    try:
+                        self.real_mdi_fixture(page);self.glyph_card(page,'switch.test',on)
+                        page.evaluate("""()=>{const r=vegaFixture.root,p=vegaFixture.panel;for(const id of ['content','room-menu','room-menu-toggle']){if(!r.getElementById(id)){const n=document.createElement('div');n.id=id;n.hidden=true;r.append(n);}}testPanelPrototype.bindEvents.call(p);}""")
+                        page.locator('.tiles .v41-card .detail').first.click();self.settled(page)
+                        self.assertTrue(page.evaluate('testGlyph===vegaFixture.root.querySelector(".ap-binary-thumb [data-mdi]")'))
+                        self.assertTrue(page.evaluate('testCard===vegaFixture.root.querySelector(".vega-morph-card") && testCard.contains(testButton)'))
+                        page.evaluate('()=>{vegaFixture.state["switch.test"].state=vegaFixture.state["switch.test"].state==="on"?"off":"on";vegaFixture.popup.onHass()}')
+                        self.assertTrue(page.evaluate('testGlyph===vegaFixture.root.querySelector(".ap-binary-thumb [data-mdi]")'))
+                        page.wait_for_timeout(190)
+                        page.evaluate('vegaFixture.popup.close()');self.settled(page)
+                        self.assertTrue(page.evaluate('testGlyph===testButton.querySelector("[data-mdi]") && testButton.firstElementChild===testGlyph'))
+                        self.assertEqual(0,page.evaluate('vegaFixture.root.querySelectorAll(".vega-glyph-flight,.vega-glyph-badge-flight,.vega-glyph-slot").length'))
+                        self.assertEqual(0,page.evaluate('vegaFixture.data.calls.length'))
+                        self.assertFalse(errors,errors)
+                    finally:ctx.close()
+
+    def test_mdi_glyph_continuous_frames(self):
+        """Seek the Surface group; compare the same glyph center to eased card progress."""
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    self.real_mdi_fixture(page);self.glyph_card(page,'switch.test',False)
+                    page.evaluate('()=>{window.nativeRAF=requestAnimationFrame.bind(window)}')
+                    page.clock.install();page.clock.pause_at(page.evaluate('Date.now()+1000'))
+                    for opening in (True,False):
+                        frames=page.evaluate("""async opening=>{const r=vegaFixture.root,aa=[],orig=Element.prototype.animate;
+                          Element.prototype.animate=function(...args){const a=orig.apply(this,args);aa.push(a);return a;};
+                          try{opening?vegaFixture.panel.tapDevice(0,testCard):vegaFixture.popup.close();}finally{Element.prototype.animate=orig;}
+                          aa.forEach(a=>a.pause());await Promise.all(aa.map(a=>a.ready));const out=[];
+                          for(const f of [0,.15,.25,.4,.55,.75,1]){aa.forEach(a=>a.currentTime=a.effect.getTiming().duration*f);await new Promise(nativeRAF);
+                            const g=testGlyph.getBoundingClientRect(),carrier=r.querySelector('.vega-glyph-flight'),c=testCard.getBoundingClientRect();
+                            out.push({same:carrier?.contains(testGlyph)||false,count:r.querySelectorAll('[data-mdi="television"]').length,x:g.x+g.width/2,y:g.y+g.height/2,w:g.width,h:g.height,cx:c.x+c.width/2,cy:c.y+c.height/2});}
+                          aa.forEach(a=>a.finish());return out;}""",opening)
+                        self.assertTrue(all(f['same'] and f['count']==1 for f in frames),frames)
+                        start,end=frames[0],frames[-1]
+                        axis='cx' if abs(end['cx']-start['cx'])>abs(end['cy']-start['cy']) else 'cy'
+                        for f in frames:
+                            p=(f[axis]-start[axis])/(end[axis]-start[axis])
+                            self.assertAlmostEqual(f['x'],start['x']+(end['x']-start['x'])*p,delta=2)
+                            self.assertAlmostEqual(f['y'],start['y']+(end['y']-start['y'])*p,delta=2)
+                            self.assertAlmostEqual(f['w'],f['h'],delta=1)
+                        self.settled(page)
+                    self.assertTrue(page.evaluate('testButton.contains(testGlyph)'))
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_mdi_glyph_layout_fallbacks(self):
+        for engine in self.engines:
+            for entity,selector in [('light.color','.ap-header-light-icon'),('light.dimmer',None),('fan.test','.ap-binary-thumb')]:
+                with self.subTest(engine=engine,entity=entity):
+                    ctx,page,errors=self.fixture(engine)
+                    try:
+                        self.real_mdi_fixture(page);self.glyph_card(page,entity)
+                        page.evaluate('()=>vegaFixture.panel.tapDevice(0,testCard)');self.settled(page)
+                        if selector:self.assertTrue(page.evaluate('s=>vegaFixture.root.querySelector(s).contains(testGlyph)',selector))
+                        else:self.assertTrue(page.evaluate('testButton.contains(testGlyph)'))
+                        if entity.startswith('fan.'):self.assertTrue(page.evaluate('testRotor.contains(testGlyph)'))
+                        page.evaluate('vegaFixture.popup.close()');self.settled(page)
+                        self.assertTrue(page.evaluate('testButton.contains(testGlyph)'))
+                        self.assertFalse(errors,errors)
+                    finally:ctx.close()
+
+    def test_mdi_glyph_interrupt_and_color_return(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    self.real_mdi_fixture(page);self.glyph_card(page,'switch.test')
+                    page.evaluate('vegaFixture.panel.tapDevice(0,testCard)');page.wait_for_timeout(100)
+                    page.evaluate('vegaFixture.popup.close()');page.wait_for_timeout(80)
+                    page.evaluate('vegaFixture.panel.tapDevice(0,testCard)');self.settled(page)
+                    self.assertTrue(page.evaluate('testGlyph===vegaFixture.root.querySelector(".ap-binary-thumb [data-mdi]")'))
+                    page.evaluate('vegaFixture.popup.close()');self.settled(page)
+                    self.assertTrue(page.evaluate('testButton.contains(testGlyph)'))
+                    page.evaluate('()=>{vegaFixture.panel.tapDevice(0,testCard);vegaFixture.state["switch.test"].state="off";vegaFixture.popup.onHass()}');self.settled(page)
+                    self.assertTrue(page.evaluate('testGlyph===vegaFixture.root.querySelector(".ap-binary-thumb [data-mdi]") && vegaFixture.root.querySelector(".ap-binary-toggle").getAttribute("aria-checked")==="false"'))
+                    page.evaluate('vegaFixture.popup.close()');self.settled(page)
+                    self.glyph_card(page,'light.color');page.evaluate('vegaFixture.panel.tapDevice(0,testCard)');self.settled(page)
+                    self.assertTrue(page.evaluate('vegaFixture.root.querySelector(".ap-header-light-icon").contains(testGlyph)'))
+                    page.evaluate("""()=>{const r=vegaFixture.root;const btn=r.querySelector('[data-action="open-color"]');if(!btn)throw Error('no color view control');btn.click()}""")
+                    self.assertTrue(page.evaluate('testButton.contains(testGlyph)'))
+                    page.evaluate("vegaFixture.root.querySelector('.ap-back').click()")
+                    self.assertTrue(page.evaluate('vegaFixture.root.querySelector(".ap-header-light-icon").contains(testGlyph)'))
+                    page.evaluate('vegaFixture.popup.close()');self.settled(page)
+                    self.assertTrue(page.evaluate('testButton.contains(testGlyph)'))
+                    self.assertEqual(0,page.evaluate('vegaFixture.root.querySelectorAll(".vega-glyph-slot,.vega-glyph-flight,.vega-glyph-badge-flight").length'))
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_mdi_fan_phase_and_rotor_batch(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    self.real_mdi_fixture(page);self.glyph_card(page,'fan.test')
+                    page.evaluate("""()=>{const p=vegaFixture.panel;for(const k of ['syncFanRotor','clearFanMotion','pruneFanRotors'])p[k]=testPanelPrototype[k];p.syncFanRotor(testRotor,'on');window.phase=()=>testRotor.getAnimations().find(a=>a.animationName==='vega-fan-rotor')?.currentTime;window.beforePhase=phase();}""")
+                    page.evaluate('vegaFixture.panel.tapDevice(0,testCard)');self.settled(page)
+                    self.assertTrue(page.evaluate('vegaFixture.root.querySelector(".ap-binary-thumb").contains(testRotor) && testRotor.contains(testGlyph)'))
+                    self.assertGreater(page.evaluate('phase()'),page.evaluate('beforePhase'))
+                    page.evaluate('vegaFixture.popup.close()');self.settled(page)
+                    self.assertTrue(page.evaluate('testButton.contains(testRotor)'))
+                    # Isolate the pruning cost: 40 unchanged rotors, plus one
+                    # detached entry. Count root membership checks, not FPS.
+                    count=page.evaluate("""()=>{const p=vegaFixture.panel,r=vegaFixture.root;const nodes=Array.from({length:40},()=>document.createElement('span'));r.append(...nodes);p._fanRotors=new Map(nodes.map(n=>[n,{state:'on'}]));const stale=document.createElement('span');let canceled=0;p._fanRotors.set(stale,{state:'off',animation:{cancel(){canceled++}}});let checks=0;const contains=r.contains.bind(r);r.contains=n=>{checks++;return contains(n)};p.pruneFanRotors();for(const n of nodes)p.syncFanRotor(n,'on');const out={checks,canceled,size:p._fanRotors.size};delete r.contains;nodes.forEach(n=>n.remove());p.pruneFanRotors();return out;}""")
+                    self.assertEqual({'checks':41,'canceled':1,'size':40},count)
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_mdi_fan_coast_and_repeated_cleanup(self):
+        """The actual rotor retains a coast effect and repeated zero-motion handoffs clean up."""
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    self.real_mdi_fixture(page);self.glyph_card(page,'fan.test')
+                    page.evaluate("""()=>{const p=vegaFixture.panel;for(const k of ['syncFanRotor','clearFanMotion','pruneFanRotors'])p[k]=testPanelPrototype[k];p.syncFanRotor(testRotor,'on');}""")
+                    page.wait_for_timeout(100)
+                    page.evaluate("""()=>{const p=vegaFixture.panel;p.syncFanRotor(testRotor,'off');testCard.classList.remove('on');vegaFixture.state['fan.test'].state='off';window.coastEffect=p._fanRotors.get(testRotor).animation;window.beforeCoast=coastEffect.currentTime;}""")
+                    page.evaluate('vegaFixture.panel.tapDevice(0,testCard)');self.settled(page)
+                    self.assertTrue(page.evaluate('testRotor.contains(testGlyph)&&vegaFixture.panel._fanRotors.get(testRotor).animation===coastEffect'))
+                    self.assertGreater(page.evaluate('coastEffect.currentTime'),page.evaluate('beforeCoast'))
+                    page.evaluate('vegaFixture.popup.close()');self.settled(page)
+                    self.assertTrue(page.evaluate('testButton.contains(testRotor) && vegaFixture.panel._fanRotors.get(testRotor).animation===coastEffect'))
+                    page.emulate_media(reduced_motion='reduce')
+                    page.evaluate("""()=>{const p=vegaFixture.panel;for(let i=0;i<50;i++){p.tapDevice(0,testCard);vegaFixture.popup.close();}p.pruneFanRotors();}""")
+                    self.assertTrue(page.evaluate('testButton.contains(testRotor) && testRotor.contains(testGlyph)'))
+                    self.assertEqual(0,page.evaluate('vegaFixture.root.querySelectorAll(".vega-glyph-slot,.vega-glyph-flight,.vega-glyph-badge-flight,.vega-morph-slot,.vega-morph-stage").length'))
+                    self.assertEqual(1,page.evaluate('vegaFixture.panel._fanRotors.size'))
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_mdi_media_fallback_and_artwork(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    self.real_mdi_fixture(page);self.glyph_card(page,'media_player.test')
+                    self.load_editor_module(page,'vega-media.js','',"""
+const p=vegaFixture.panel;
+p._hass.states['media_player.test'].state='playing';p._hass.states['media_player.test'].attributes={media_title:'Track',media_duration:100,media_position:10,volume_level:0.5,supported_features:0};
+Object.assign(p,{escape:String,mediaEntityID:d=>d.entity_id,mediaLimited:()=>false,deviceKind:()=> 'homepod',mediaArtwork:()=>window.fixtureArt||'',musicAvailable:()=>false});
+p._media=installVegaMedia(p);p._media.open(testDevice,testCard);
+""")
+                    self.settled(page)
+                    self.assertTrue(page.evaluate('vegaFixture.root.querySelector(".am-fallback").contains(testGlyph)'))
+                    page.evaluate("""()=>{window.fixtureArt='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><rect width="50" height="50" fill="red"/></svg>');vegaFixture.panel._media.onHass()}""")
+                    page.wait_for_function('!vegaFixture.root.querySelector(".am-cover").hidden',timeout=3000)
+                    self.assertTrue(page.evaluate('testButton.contains(testGlyph) && vegaFixture.root.querySelector(".am-fallback").hidden'))
+                    page.evaluate('window.fixtureArt="";vegaFixture.panel._media.onHass()')
+                    self.assertTrue(page.evaluate('vegaFixture.root.querySelector(".am-fallback").contains(testGlyph)'))
+                    page.evaluate('vegaFixture.panel._media.close()');self.settled(page)
+                    self.assertTrue(page.evaluate('testButton.contains(testGlyph)'))
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_mdi_single_painted_glyph_pixels(self):
+        """A-B verifies the traveling glyph paints; B-C detects a second glyph."""
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    self.real_mdi_fixture(page);self.glyph_card(page,'switch.test')
+                    page.clock.install();page.clock.pause_at(page.evaluate('Date.now()+1000'))
+                    page.evaluate("""async()=>{const aa=[],orig=Element.prototype.animate;Element.prototype.animate=function(...args){const a=orig.apply(this,args);aa.push(a);return a;};try{vegaFixture.panel.tapDevice(0,testCard)}finally{Element.prototype.animate=orig}aa.forEach(a=>a.pause());await Promise.all(aa.map(a=>a.ready));aa.forEach(a=>a.currentTime=a.effect.getTiming().duration*.25);window.glyphTestAnimations=aa;}""")
+                    a=Image.open(io.BytesIO(page.screenshot(animations='allow'))).convert('RGB')
+                    page.evaluate('testGlyph.style.visibility="hidden"')
+                    b=Image.open(io.BytesIO(page.screenshot(animations='allow'))).convert('RGB')
+                    page.evaluate('()=>vegaFixture.root.querySelectorAll("[data-mdi=television]").forEach(n=>n.style.visibility="hidden")')
+                    c=Image.open(io.BytesIO(page.screenshot(animations='allow'))).convert('RGB')
+                    self.assertIsNotNone(ImageChops.difference(a,b).getbbox())
+                    self.assertIsNone(ImageChops.difference(b,c).getbbox())
+                    page.evaluate('testGlyph.style.removeProperty("visibility");glyphTestAnimations.forEach(a=>a.finish())');self.settled(page)
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
     def test_original_card_and_fan_background_suspension(self):
         """2.1: one actual card node, no cloned surface, wallpaper-only rest, CSS+WAAPI paused."""
         for engine in self.engines:
@@ -623,7 +832,7 @@ window.labels=()=>{
                     amplitude=diff(home,full);self.assertGreater(amplitude,10)
                     for direction,vals in [('open',op),('close',cl)]:
                         measured=[(d['progress'],d['cover'],diff(home,img)/amplitude) for d,img in vals]
-                        print(f'\n2.1.2 visual pacing {engine} {direction}: {measured}',flush=True)
+                        print(f'\n2.1.3 visual pacing {engine} {direction}: {measured}',flush=True)
                         p,cover,pixels=measured[2]
                         self.assertTrue(.45<p<.58,measured)
                         if direction=='open':
@@ -870,7 +1079,7 @@ p._hass.states['switch.test'].state='off';p._popup.open(d,original);
                         page.mouse.move(x,y(10));page.mouse.down()
                         for v in (10,30,60,85,65,40):
                             page.mouse.move(x,y(v));page.wait_for_timeout(35)
-                            page.evaluate('vegaFixture.push(vegaFixture.root.querySelector(".ap-dialog").dataset.layout==="dimmer"?"light.dimmer":"light.color",50)')
+                            page.evaluate('id=>vegaFixture.push(id,50)', 'light.dimmer' if kind=='light' else 'light.color')
                             self.assertAlmostEqual(v,page.evaluate('vegaFixture.value()'),delta=2)
                             self.assertEqual(baseline,page.screenshot(clip=roi))
                             self.assertEqual(0,page.evaluate('vegaFixture.data.calls.length'))

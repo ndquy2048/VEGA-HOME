@@ -1,5 +1,5 @@
 /* VEGA HOME: custom dialogs for lights, fans, climate and simple switches. */
-import {fanCapabilities} from './vega-device-model.js?v=v212c1';
+import {fanCapabilities} from './vega-device-model.js?v=v213c1';
 
 // Display labels are localized; service values remain the original HA values.
 const LIGHT_COLORS = [
@@ -58,7 +58,7 @@ export function installVegaPopup(panel) {
   if (panel._popup) return panel._popup;
   const root = panel.shadowRoot;
   const t = (key, vars) => panel.t(key, vars);
-  const cssName='vega-popup.css',cssURL='/vega_home_static/vega-popup.css?v=v212c1';
+  const cssName='vega-popup.css',cssURL='/vega_home_static/vega-popup.css?v=v213c1';
   panel._surface?.registerStylesheet(cssName,cssURL);
   let pendingOpen=0,waitingOpen=false;
 
@@ -198,7 +198,7 @@ export function installVegaPopup(panel) {
   let optimistic = new Map();
   let optimisticTimer = null;
   let queuedCommand = null;
-  let previewTimer=null, sourceAnchor=null, sourceIdentity=null, ownerUser=null,ownerEntry=null;
+  let previewTimer=null, sourceAnchor=null, sourceIdentity=null, sourceEntity=null, ownerUser=null,ownerEntry=null;
 
   // Protect user interaction from outdated HA pushes (optimistic UI).
   // Clear an attribute when HA confirms it; otherwise expire after 2.8s.
@@ -313,12 +313,22 @@ export function installVegaPopup(panel) {
     // Keep the last known layout when capability data is temporarily absent.
     return binary;
   }
+  let iconKey='',iconHTML='';
+  function popupIcon(slot){
+    if(panel._surface?.ownsGlyph?.(slot))return '';
+    const key=panel.deviceIconName?.(current),variant=panel.deviceKind(current);
+    const nextKey=key?`${key}|${variant}`:'';
+    if(nextKey&&nextKey===iconKey&&iconHTML)return iconHTML;
+    const html=panel.deviceIcon(current);
+    if(nextKey&&html){iconKey=nextKey;iconHTML=html;}
+    return html;
+  }
   function binaryView(e,available) {
     const on=e?.state==='on';
     return `<button class="ap-binary-toggle device-type-${panel.deviceKind(current)}" type="button"
       role="switch" aria-labelledby="ap-title" aria-checked="${on}" aria-busy="${busy}"
       data-action="power" data-value="${on?'off':'on'}" ${available&&!busy?'':'disabled'}>
-      <span class="ap-binary-thumb" aria-hidden="true">${panel.deviceIcon(current)}</span>
+      <span class="ap-binary-thumb" aria-hidden="true">${popupIcon(body.querySelector('.ap-binary-thumb'))}</span>
     </button>`;
   }
   const extraControl = axis => /^extra-\d+$/.test(axis)?panel.climateControls(current)[Number(axis.slice(6))]:null;
@@ -336,7 +346,7 @@ export function installVegaPopup(panel) {
     `<button type="button" class="${cls}${selected ? ' is-selected' : ''}" data-action="${escapeHTML(action)}" data-value="${escapeHTML(value)}" aria-pressed="${selected}" ${disabled ? 'disabled' : ''}>${escapeHTML(label)}</button>`;
   const section = (label,content) => `<div class="ap-section"><h3>${escapeHTML(label)}</h3>${content}</div>`;
   const power = (e, active, subtitleText, pictogram) => `
-    <div class="ap-power-row"><span class="ap-device-icon">${panel.deviceIcon(current)}</span>
+    <div class="ap-power-row"><span class="ap-device-icon">${popupIcon(body.querySelector('.ap-power-row .ap-device-icon'))}</span>
       <div class="ap-power-copy"><b>${escapeHTML(panel.deviceName(current) || '')}</b><small>${escapeHTML(subtitleText)}</small></div>
       ${choose(t(active ? 'popup.turnOff' : 'popup.turnOn'),'power',active ? 'off' : 'on',active,!alive(e),'ap-power-button')}
     </div>`;
@@ -531,6 +541,7 @@ export function installVegaPopup(panel) {
     // Patching the parent style first caused the visible 52→83→52 flash.
     if (existing.matches('.ap-brightness-control') && sliderPreview?.kind==='brightness' &&
         (sliderDrag?.kind==='brightness'||busy||queuedCommand||Date.now()<sliderPreview.until))return;
+    if(panel._surface?.ownsGlyph?.(existing))return; // Surface owns only decorative slot children.
     const oldAttrs = [...existing.attributes];
     for (const attr of oldAttrs) {
       // The rotor controller owns its inline phase and stopped angle.
@@ -557,6 +568,7 @@ export function installVegaPopup(panel) {
   }
 
   function reconcileHTML(container, html) {
+    if(panel._surface?.ownsGlyph?.(container))return;
     const template = document.createElement('template');
     template.innerHTML = html;
     let left = container.firstChild;
@@ -578,8 +590,15 @@ export function installVegaPopup(panel) {
     const binaryReady=alive(real)&&(real.state==='on'||real.state==='off');
     const signature = [current.entity_id,kind,view,binary,binaryReady,stamp(e),kind==='climate'?panel.climateControls(current).map((_,i)=>stamp(vane('extra-'+i))).join('|'):'',busy,errorText].join('|');
     if (!force && signature === lastRendered) return;
-    lastRendered = signature;
     const isColor = !binary && kind === 'light' && view === 'color';
+    const attrs=real?.attributes||{};
+    const modes=colorModes(attrs);
+    const brightnessOnly=!binary&&kind==='light'&&view==='main'&&supportsDimming(attrs)&&
+      !modes.some(mode=>['color_temp','hs','xy','rgb','rgbw','rgbww','xy_color'].includes(mode));
+    const expectedSlot=binary?body.querySelector('.ap-binary-thumb'):kind==='light'&&!isColor&&!brightnessOnly?headerLightIcon:kind==='fan'&&!binary?body.querySelector('.ap-power-row .ap-device-icon'):null;
+    const serial=token;
+    if(panel._surface?.prepareGlyphRender?.(overlay,expectedSlot,sourceAnchor,panel.deviceIconName?.(current)?.replace(/^mdi:/,''),e?.state==='on',()=>{if(serial===token&&current)render(true);})===false){binary=dialog.dataset.layout==='binary';return;}
+    lastRendered = signature;
     title.textContent = isColor ? t('popup.customColor') : (panel.deviceName(current) || current.entity_id);
     subtitle.textContent = binary ? t(!binaryReady?'status.unavailable':busy?'popup.sending':e?.state==='on'?'tile.on':'tile.off') :
       isColor ? t('popup.lightSubtitle') : !alive(e) ? t('status.unavailable') :
@@ -595,17 +614,13 @@ export function installVegaPopup(panel) {
     for(const pair of css.split(';')){const [key,value]=pair.split(':');if(key&&value!==undefined&&dialog.style.getPropertyValue(key)!==value)dialog.style.setProperty(key,value);}
 
     dialog.dataset.deviceState=alive(real)?e?.state==='off'?'off':'on':'unavailable';
-    const attrs=real?.attributes||{};
-    const modes=colorModes(attrs);
-    const brightnessOnly=!binary&&kind==='light'&&view==='main'&&supportsDimming(attrs)&&
-      !modes.some(mode=>['color_temp','hs','xy','rgb','rgbw','rgbww','xy_color'].includes(mode));
     dialog.dataset.layout=binary?'binary':brightnessOnly?'brightness-only':'controls';
     const moveFocus=(binary||brightnessOnly)&&root.activeElement===closeButton;
     closeButton.hidden=binary||brightnessOnly;
     dialog.dataset.fanOn = String(kind === 'fan' && e?.state === 'on');
     dialog.dataset.lightOn = String(kind === 'light' && e?.state === 'on');
-    headerLightIcon.hidden = binary || kind !== 'light' || isColor;
-    if(!headerLightIcon.hidden)reconcileHTML(headerLightIcon,panel.deviceIcon(current));
+    headerLightIcon.hidden = binary || kind !== 'light' || isColor || brightnessOnly;
+    if(!headerLightIcon.hidden)reconcileHTML(headerLightIcon,popupIcon(headerLightIcon));
     const headerPower = kind === 'climate' || (kind==='light'&&!binary&&!isColor&&!brightnessOnly);
     reconcileHTML(headPower, headerPower
       ? choose(t(e?.state === 'off' ? 'popup.turnOn' : 'popup.turnOff'), 'power',
@@ -619,8 +634,11 @@ export function installVegaPopup(panel) {
     body.scrollTop = isColor ? 0 : top;
     applyRangeFence();
     panel._surface?.refreshPresentation(overlay,paintedTarget());
+    panel._surface?.refreshGlyph?.(overlay,glyphSlot(),sourceAnchor,current.entity_id);
+    panel.pruneFanRotors?.();
   }
 
+  function glyphSlot(){return dialog.dataset.layout==='binary'?body.querySelector('.ap-binary-thumb'):dialog.dataset.layout==='brightness-only'?null:kind==='light'&&view==='main'?headerLightIcon:kind==='fan'?body.querySelector('.ap-power-row .ap-device-icon'):null;}
   function paintedTarget(){return dialog.dataset.layout==='binary'?body.querySelector('.ap-binary-toggle'):dialog.dataset.layout==='brightness-only'?body.querySelector('.ap-brightness-shell'):dialog;}
   function sourceEntry(){
     const entries=panel.deviceEntries?.()||[];
@@ -987,10 +1005,10 @@ export function installVegaPopup(panel) {
       }
       waitingOpen=false;
       cancelBrightness();closePicker(true);
-      if(current?.entity_id!==d.entity_id)panel.clearFanMotion(overlay);
+      if(sourceEntity!==d.entity_id||sourceAnchor!==(anchor?.closest?.('.v41-card')||anchor)){panel._surface?.prepareGlyphRender?.(overlay,null,anchor);panel.clearFanMotion(overlay);}
       if (overlay.hidden) focusBefore = root.activeElement;
       clearTimeout(previewTimer);clearTimeout(optimisticTimer);optimistic.clear();queuedCommand=null;
-      sourceAnchor=anchor?.closest?.('.v41-card')||anchor;
+      sourceAnchor=anchor?.closest?.('.v41-card')||anchor;sourceEntity=d.entity_id;
       const item=sourceAnchor?.dataset?.originRoom,room=item!==undefined?panel.rooms?.[Number(item)]:null;
       sourceIdentity=room?{entity:d.entity_id,room:room.name,area:room.area_id,home:panel.room===-1,user:panel._hass?.user?.id,entry:panel._panelInfo?.config?.entry_id,tab:panel.tab}:null;
       current = d; kind = type; binary=false;ownerUser=panel._hass?.user?.id;ownerEntry=panel._panelInfo?.config?.entry_id;
@@ -999,7 +1017,7 @@ export function installVegaPopup(panel) {
       overlay.hidden=false;overlay.classList.add('ap-visible');overlay.inert=true;
       body.scrollTop=0;panel.rememberDeviceState?.(current.entity_id);render(true);
       const serial=token;
-      panel._surface?.open('device',18,{dismiss:()=>close(),presentation:{overlay,target:paintedTarget(),anchor:sourceAnchor},done:()=>{if(serial===token&&current&&!overlay.hidden)focusDialog();}});
+      panel._surface?.open('device',18,{dismiss:()=>close(),presentation:{overlay,target:paintedTarget(),anchor:sourceAnchor,glyphSlot:glyphSlot(),glyphEntity:d.entity_id},done:()=>{if(serial===token&&current&&!overlay.hidden)focusDialog();}});
       return true;
     },
     onHass() {if(current&&(ownerUser!==panel._hass?.user?.id||ownerEntry!==panel._panelInfo?.config?.entry_id)){close(true);return;}render();if(!picker.hidden&&picker.classList.contains('is-visible'))paintPicker();},

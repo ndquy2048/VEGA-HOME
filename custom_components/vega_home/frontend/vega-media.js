@@ -2,7 +2,7 @@
 export function installVegaMedia(panel) {
   if (panel._media) return panel._media;
   const root = panel.shadowRoot;
-  const cssName='vega-media.css',cssURL='/vega_home_static/vega-media.css?v=v212c1';
+  const cssName='vega-media.css',cssURL='/vega_home_static/vega-media.css?v=v213c1';
   panel._surface?.registerStylesheet(cssName,cssURL);
   let pendingOpen=0;
   const overlay = document.createElement('div');
@@ -74,7 +74,7 @@ export function installVegaMedia(panel) {
     if(url===requestedArt && artRequest)return;
     requestedArt=url;
     const serial=++artRequest;
-    if(!url){lastArt='';img.hidden=true;fallback.hidden=false;img.removeAttribute('src');return;}
+    if(!url){lastArt='';img.hidden=true;fallback.hidden=false;img.removeAttribute('src');panel._surface?.refreshGlyph?.(overlay,fallback,mediaAnchor,current?.entity_id);return;}
     const probe=new Image();
     const ready=new Promise((resolve,reject)=>{
       probe.onload=resolve;probe.onerror=reject;
@@ -84,14 +84,18 @@ export function installVegaMedia(panel) {
     void ready.then(()=>typeof probe.decode==='function'?probe.decode():null)
       .then(()=>{
         if(disposed||serial!==artRequest)return;
-        if(img.getAttribute('src')!==url)img.src=url;
-        if(img.hidden)img.hidden=false;
-        if(!fallback.hidden)fallback.hidden=true;
-        lastArt=url;
+        const commit=()=>{
+          if(disposed||serial!==artRequest)return;
+          if(!current&&panel._surface?.ownsGlyph?.(fallback)){requestedArt=null;return;}
+          if(!fallback.hidden){panel._surface?.prepareGlyphRender?.(overlay,null);fallback.hidden=true;}
+          if(img.getAttribute('src')!==url)img.src=url;
+          if(img.hidden)img.hidden=false;lastArt=url;
+        };
+        if(!panel._surface?.ownsGlyph?.(fallback)||!panel._surface?.afterMotion?.(overlay,commit))commit();
       },()=>{
         if(disposed||serial!==artRequest)return;
         // No flash to the note glyph while a valid old cover is still painted.
-        if(img.hidden){fallback.hidden=false;}
+        if(img.hidden){fallback.hidden=false;panel._surface?.refreshGlyph?.(overlay,fallback,mediaAnchor,current?.entity_id);}
       });
   }
   function setLabel(selector,value){
@@ -113,7 +117,7 @@ export function installVegaMedia(panel) {
     if (!current || overlay.hidden || disposed) return;
     const e=state(), a=e?.attributes||{}, playing=e?.state==='playing';
     const fallback=$('.am-fallback'),icon=panel.deviceIconName(current);
-    if(fallback.dataset.icon!==icon){fallback.dataset.icon=icon;fallback.innerHTML=panel.deviceIcon(current);}
+    if(fallback.dataset.icon!==icon){panel._surface?.prepareGlyphRender?.(overlay,null);fallback.dataset.icon=icon;fallback.innerHTML=panel.deviceIcon(current);}
     const fallbackColor=playing?'#388ecb':'#f6f6f6';
     if(fallback.style.color!==fallbackColor)fallback.style.color=fallbackColor;
     const name=String(a.media_title||'').trim(),artist=String(a.media_artist||'').trim(),
@@ -197,6 +201,7 @@ export function installVegaMedia(panel) {
   function close() {
     ++pendingOpen;if(!current)return;
     ++openSerial;
+    if(requestedArt!==lastArt){requestedArt=null;++artRequest;}
     panel._surface?.close('media',{presentation:{overlay,target:$('.am-dialog'),anchor:mediaAnchor}});
     clearInterval(progressTimer);progressTimer=null;resetAction();showNotice();
     current=null;lastMetadata='';
@@ -253,12 +258,13 @@ export function installVegaMedia(panel) {
       if(overlay.hidden)focusBefore=root.activeElement;
       const serial=++openSerial;
       resetAction();showNotice();
+      if(current?.entity_id!==d.entity_id)panel._surface?.prepareGlyphRender?.(overlay,null,anchor);
       current=d;lastMetadata='';overlay.hidden=false;overlay.classList.add('am-visible');overlay.inert=true;
       mediaAnchor=anchor?.closest?.('.v41-card')||anchor;
       $('#am-heading').textContent=panel.deviceName(d);
       $('.am-close').setAttribute('aria-label',panel.t('popup.close'));
       clearInterval(progressTimer);progressTimer=setInterval(()=>updateProgress(),1000);
-      update();panel._surface?.open('media',16,{dismiss:close,instant,presentation:{overlay,target:$('.am-dialog'),anchor:mediaAnchor},done:()=>{if(serial===openSerial&&current) $('.am-close').focus();}});return true;
+      update();panel._surface?.open('media',16,{dismiss:close,instant,presentation:{overlay,target:$('.am-dialog'),anchor:mediaAnchor,glyphSlot:$('.am-fallback').hidden?null:$('.am-fallback'),glyphEntity:d.entity_id},done:()=>{if(serial===openSerial&&current) $('.am-close').focus();}});return true;
     },
     ready:()=>panel._surface?.awaitStyles(cssName,cssURL)||Promise.resolve(true),
     onHass:updatePlayback,

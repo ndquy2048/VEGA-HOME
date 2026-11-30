@@ -1,5 +1,12 @@
 # VEGA HOME releases
 
+## 2.1.3 — Continuous device glyph morph
+
+- Move the original MDI glyph between compatible device-card and popup slots on the existing Surface timeline, retaining native controls and matching badge/thumbnail geometry.
+- Preserve rotor identity and phase across the handoff; retain the wallpaper pacing and background animation policy introduced in 2.1.2.
+- Restore the source glyph when a color view or decoded artwork has no matching destination.
+- Reduce repeated rotor-map pruning and unchanged icon-template generation. Extend real-MDI geometry, pixel, identity and lifecycle regression coverage.
+
 ## 2.1.2 — Perceptual popup pacing and rotor handoff
 
 - Tune wallpaper and tint visibility against card geometry in both directions, retaining the stable fixed-radius wallpaper cover.
