@@ -83,6 +83,11 @@ export function installVegaSurface(panel) {
   }
   function releaseStylesheet(name){const record=sheets.get(name);record?.cancel?.();sheets.delete(name);findSheet(name)?.remove();}
   const reduce=()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  function viewportState(){
+    const viewport=window.visualViewport;
+    return [window.innerWidth,window.innerHeight,window.devicePixelRatio,window.screen?.orientation?.angle??window.orientation,
+      viewport?.width,viewport?.height,viewport?.offsetLeft,viewport?.offsetTop,viewport?.scale].join(',');
+  }
   let epoch=0, disposed=false, focusAfterClose=null, profile=null, motion=null;
   const app=()=>root.querySelector('.app');
   // The wallpaper is a real, independently filtered plane. No filtered card,
@@ -154,9 +159,9 @@ export function installVegaSurface(panel) {
     }else if(!panel._musicPage?.isOpen?.()&&!panel._v41?.isResizing?.())panel._screensaver?.resume?.();
     if(updateInert)syncInert();
   }
-  function snapshot(node){
+  function snapshot(node,rect=null){
     if(!node?.isConnected)return null;
-    const r=node.getBoundingClientRect(),s=getComputedStyle(node);
+    const r=rect||node.getBoundingClientRect(),s=getComputedStyle(node);
     if(!r.width||!r.height)return null;
     return {left:r.left,top:r.top,width:r.width,height:r.height,...readMaterial(s)};
   }
@@ -356,7 +361,7 @@ export function installVegaSurface(panel) {
   function lift(overlay,node,target,glyphSlot,glyphEntity){
     if(!node?.matches('.v41-card')||!app()?.contains(node)||!target)return null;
     const geometry=visibleGeometry(node);if(!geometry)return null;
-    const from=snapshot(node),to=snapshot(target);if(!from||!to)return null;from.clip=geometry.clip;
+    const from=snapshot(node,geometry.fullRect),to=snapshot(target);if(!from||!to)return null;from.clip=geometry.clip;
     const allowGlyph=!node.dataset.vegaEntity||node.dataset.vegaEntity===glyphEntity;
     const source=node.querySelector('.symbol[data-device-toggle]'),glyphFrom=allowGlyph?glyphMetrics(source):null,glyphTo=allowGlyph?targetGlyphMetrics(glyphSlot):null;
     const css=getComputedStyle(node),slot=document.createElement('div'),stage=document.createElement('div'),original=document.createElement('div');
@@ -490,7 +495,7 @@ export function installVegaSurface(panel) {
     const home=app(),cover=wallpaperCover(),endOpacity=opening||keepBackdrop?1:0;
     const duration=instant||reduce()?0:presentation?(keepBackdrop?180:opening?400:340):235;
     const easing='cubic-bezier(.25,.1,.25,1)';
-    const animations=[],group={animations,lease:null,cleanup:null,watchdog:0,owner,opening,after:new Map(),finish:null};motion=group;
+    const animations=[],group={animations,lease:null,cleanup:null,watchdog:0,owner,opening,viewport:viewportState(),after:new Map(),finish:null};motion=group;
     function animate(node,frames,options={}){
       if(!node||!duration)return;
       const a=node.animate(frames,{duration,easing,fill:'both',...options});animations.push(a);
@@ -634,11 +639,15 @@ export function installVegaSurface(panel) {
   // A resize or motion-preference change during a transition settles to the
   // valid final surface rather than returning to outdated geometry.
   const settle=()=>{motion?.finish?.();for(const lease of leases.values())refreshPresentation(lease.overlay,lease.target,true);};
+  const resize=()=>{
+    if(motion&&motion.viewport===viewportState())return;
+    settle();
+  };
   const visibility=()=>{if(document.hidden)settle();};
   const motionPreference=window.matchMedia?.('(prefers-reduced-motion: reduce)');
-  window.addEventListener('resize',settle);document.addEventListener('visibilitychange',visibility);
+  window.addEventListener('resize',resize);document.addEventListener('visibilitychange',visibility);
   motionPreference?.addEventListener?.('change',settle);
-  function destroy(){disposed=true;for(const r of sheets.values())r.cancel?.();sheets.clear();window.removeEventListener('keydown',escapeDuringMotion,true);window.removeEventListener('resize',settle);document.removeEventListener('visibilitychange',visibility);motionPreference?.removeEventListener?.('change',settle);++epoch;interrupt();for(const lease of [...leases.values()])release(lease);active.clear();transient.clear();clearTimeout(idleTimer);++idleEpoch;for(const type of activityEvents)root.removeEventListener(type,activity,{capture:true});clearDashboardBlur();app()?.querySelector(':scope > .vega-wallpaper-cover')?.remove();backdrop.hidden=true;backdrop.remove();syncInert();if(panel._surface===api)panel._surface=null;}
+  function destroy(){disposed=true;for(const r of sheets.values())r.cancel?.();sheets.clear();window.removeEventListener('keydown',escapeDuringMotion,true);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);motionPreference?.removeEventListener?.('change',settle);++epoch;interrupt();for(const lease of [...leases.values()])release(lease);active.clear();transient.clear();clearTimeout(idleTimer);++idleEpoch;for(const type of activityEvents)root.removeEventListener(type,activity,{capture:true});clearDashboardBlur();app()?.querySelector(':scope > .vega-wallpaper-cover')?.remove();backdrop.hidden=true;backdrop.remove();syncInert();if(panel._surface===api)panel._surface=null;}
   const api={open,close,track,untrack,hasPopup,hasModal,armPopupIdle,destroy,restoreFocus,syncInert,registerStylesheet,awaitStyles,releaseStylesheet,refreshPresentation,refreshGlyph,ownsGlyph,prepareGlyphRender,afterMotion,anchorSlot:node=>[...leases.values()].find(l=>l.node===node)?.slot||null,isAnimating:()=>!!motion,settleMotion:settle,activeNames:()=>[...active.keys()]};
   return api;
 }

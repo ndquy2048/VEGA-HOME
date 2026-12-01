@@ -1,6 +1,6 @@
-import {installVegaWallpaper} from './vega-wallpaper.js?v=v214c1';
-import {installVegaNavigation} from './vega-navigation.js?v=v214c1';
-import {installVegaSystemMedia} from './vega-system-media.js?v=v214c1';
+import {installVegaWallpaper} from './vega-wallpaper.js?v=v215c1';
+import {installVegaNavigation} from './vega-navigation.js?v=v215c1';
+import {installVegaSystemMedia} from './vega-system-media.js?v=v215c1';
 /* VEGA HOME: responsive tiles and appearance/startup settings. */
 export function installVegaAppearance(panel) {
   const root=panel.shadowRoot;
@@ -615,15 +615,22 @@ export function installVegaAppearance(panel) {
   const systemMedia=installVegaSystemMedia(panel,shell.querySelector('[data-vega-system-media]'));
   let systemOpened=false;
   let section='display',disposed=false,settingsCloseTimer=null,settingsOpenRAF=0,resizeRAF=0,focusBefore=null;
+  let startupSignature=null;
   function setSection(value){
     if(!['display','images','startup'].includes(value))return;
     section=value;
     if(value==='startup'&&!systemOpened){systemMedia.open();systemOpened=true;}
     for(const tab of shell.querySelectorAll('[data-appearance-tab]')){const active=tab.dataset.appearanceTab===value;tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;}
     for(const pane of shell.querySelectorAll('[data-appearance-panel]'))pane.hidden=pane.dataset.appearancePanel!==value;
+    if(value==='startup')syncStartup();
+    if(value==='images')wallpaper.onHass?.();
   }
   function syncStartup(){
+    if(shell.hidden||shell.inert||section!=='startup')return;
     const state=navigation.state();
+    const signature=JSON.stringify([panel.language,state.checked,state.busy,state.deviceReady,state.notice,state.nativeAccountDefault]);
+    if(signature===startupSignature)return;
+    startupSignature=signature;
     shell.querySelector('[data-vega-startup-heading]').textContent=panel.t('appearance.system');
     const checkbox=shell.querySelector('[data-vega-default]');
     checkbox.setAttribute('aria-checked',String(state.checked));checkbox.disabled=state.busy||!state.deviceReady;
@@ -634,8 +641,8 @@ export function installVegaAppearance(panel) {
     const exit=shell.querySelector('[data-vega-exit]');exit.textContent=panel.t('startup.exit');exit.disabled=state.busy;
   }
   const applyWallpaper=()=>wallpaper.apply();
-  function sync(){
-    syncStartup();wallpaper.sync();
+  function sync(resetWallpaper=false){
+    wallpaper.sync({reset:resetWallpaper});
     const w=words();shell.querySelector('[data-vega-title]').textContent=w.title;
     for(const b of shell.querySelectorAll('[data-vega-settings-close]'))b.setAttribute('aria-label',w.close);
     for(const key of ['theme','lock','language'])shell.querySelector(`[data-vega-heading="${key}"]`).textContent=w[key];
@@ -659,7 +666,7 @@ export function installVegaAppearance(panel) {
   function open(){
     if(disposed)return;focusBefore=root.activeElement;panel._surface?.open('settings',18,{dismiss:close,canDismiss:()=>!systemMedia.isBusy?.()&&!navigation.state().busy});clearTimeout(settingsCloseTimer);shell.hidden=false;shell.inert=false;
     root.getElementById('theme-toggle')?.setAttribute('aria-expanded','true');
-    section='display';systemOpened=false;systemMedia.close();wallpaper.sync({reset:true});sync();void navigation.refresh();shell.classList.remove('is-visible');void shell.offsetWidth;
+    section='display';systemOpened=false;systemMedia.close();sync(true);void navigation.refresh();shell.classList.remove('is-visible');void shell.offsetWidth;
     cancelAnimationFrame(settingsOpenRAF);settingsOpenRAF=requestAnimationFrame(()=>{if(!disposed&&!shell.hidden){shell.classList.add('is-visible');shell.querySelector('[data-appearance-tab="display"]').focus();}});
   }
   function close(){
@@ -751,7 +758,15 @@ export function installVegaAppearance(panel) {
   root.addEventListener('keydown',settingsKeydown,{capture:true});
   const onResize=()=>{finishDrag(false);clearTileMotions();if(disposed||resizeRAF)return;resizeRAF=requestAnimationFrame(()=>{resizeRAF=0;if(!disposed)layoutGrid();});};
   const contentObserver=typeof ResizeObserver==='function'?new ResizeObserver(onResize):null;contentObserver?.observe(content);window.addEventListener('resize',onResize);applyWallpaper();sync();onResize();
-  return {render,open,close,applyWallpaper,showHomeTab:()=>settings.showHomeTab!==false,endTileResize,isResizing:()=>Boolean(resizeTarget),isRemoving:()=>editMode==='remove',onHass(){navigation.onHass();systemMedia.onHass();wallpaper.onHass();if(!panel._hass?.user?.is_admin){endTileResize();dismissHomeContext();}},onLanguageChange(){systemMedia.onLanguageChange();done.textContent=panel.t('tile.done');sync();},lockSeconds:()=>settings.idle,screenPowerSettings:()=>({minutes:settings.screenOffMinutes,keepWhileMusic:settings.keepScreenOnWithMusic}),imageSource:()=>wallpaper.source(),imageSourceMode:()=>wallpaper.sourceMode(),imageInterval:()=>wallpaper.interval(),setIdle:ms=>{const seconds=Number(ms)/1000;
+  function onHass(){
+    if(!shell.hidden&&!shell.inert){
+      if(section==='startup')navigation.onHass();
+      if(section==='images')wallpaper.onHass();
+    }
+    systemMedia.onHass();
+    if(!panel._hass?.user?.is_admin)endTileResize();
+  }
+  return {render,open,close,applyWallpaper,showHomeTab:()=>settings.showHomeTab!==false,endTileResize,isResizing:()=>Boolean(resizeTarget),isRemoving:()=>editMode==='remove',onHass,onLanguageChange(){systemMedia.onLanguageChange();done.textContent=panel.t('tile.done');sync();},lockSeconds:()=>settings.idle,screenPowerSettings:()=>({minutes:settings.screenOffMinutes,keepWhileMusic:settings.keepScreenOnWithMusic}),imageSource:()=>wallpaper.source(),imageSourceMode:()=>wallpaper.sourceMode(),imageInterval:()=>wallpaper.interval(),setIdle:ms=>{const seconds=Number(ms)/1000;
       settings.idle=[0,20,40,60].includes(seconds)?seconds:60;
       save();panel._screensaver?.setIdleMs?.(settings.idle*1000);
       panel._syncLockLayout?.();},

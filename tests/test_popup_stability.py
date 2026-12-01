@@ -130,6 +130,188 @@ class BrowserPopupTests(unittest.TestCase):
     def settled(self,page):
         page.wait_for_function('!vegaFixture.panel._surface.isAnimating()',timeout=3000)
 
+    def test_popup_ignores_resize_with_unchanged_viewport(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine,ios=True)
+                try:
+                    self.assertEqual([True,True,False],page.evaluate('''()=>{
+                      const f=vegaFixture,s=f.panel._surface;
+                      f.open('light');
+                      dispatchEvent(new Event('resize'));
+                      const opening=s.isAnimating();
+                      f.popup.close();
+                      dispatchEvent(new Event('resize'));
+                      const closing=s.isAnimating();
+                      // Exercise a different size in the same task, before
+                      // the browser can advance or finish the motion.
+                      const originalWidth=Object.getOwnPropertyDescriptor(window,'innerWidth');
+                      Object.defineProperty(window,'innerWidth',{configurable:true,value:innerWidth-1});
+                      try {
+                        dispatchEvent(new Event('resize'));
+                        return [opening,closing,s.isAnimating()];
+                      } finally {
+                        if(originalWidth)Object.defineProperty(window,'innerWidth',originalWidth);
+                        else delete window.innerWidth;
+                      }
+                    }'''))
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_color_wheel_applies_last_move_without_waiting_for_a_frame(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    page.evaluate("vegaFixture.open('color')");self.settled(page)
+                    page.locator('[data-action="open-color"]').click()
+                    result=page.evaluate('''()=>{
+                      const f=vegaFixture,w=f.root.querySelector('[data-wheel]');
+                      const measure=w.getBoundingClientRect.bind(w),r=measure();
+                      let reads=0;
+                      w.getBoundingClientRect=()=>{++reads;return measure();};
+                      const x=r.left+r.width/2,y=r.top+r.height/2;
+                      const send=(type,clientX,clientY)=>w.dispatchEvent(new PointerEvent(type,{
+                        pointerId:1,bubbles:true,cancelable:true,button:0,buttons:type==='pointerup'?0:1,clientX,clientY
+                      }));
+                      send('pointerdown',x,y);
+                      for(let i=0;i<240;i++)send('pointermove',x,y-i/2);
+                      send('pointermove',x+Math.min(r.width,r.height)/4,y);
+                      const beforeRelease=reads;
+                      send('pointerup',x,y);
+                      f.root.querySelector('[data-action="apply-color"]').click();
+                      return {beforeRelease,reads,calls:f.data.calls};
+                    }''')
+                    self.assertEqual(1,result['beforeRelease'])
+                    self.assertEqual(2,result['reads'])
+                    self.assertEqual([{'domain':'light','action':'turn_on',
+                                      'payload':{'entity_id':'light.color','hs_color':[90,50]}}],result['calls'])
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_home_updates_only_changed_tiles_and_refreshes_returned_card(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    self.load_editor_module(page,'vega-panel.js','',"""
+const f=vegaFixture,p=f.panel,r=f.root,proto=VegaHomePanel.prototype;
+const first={name:'Dimmer',entity_id:'light.dimmer'},second={name:'Other',entity_id:'light.color'};
+const grid=r.querySelector('.tiles'),content=document.createElement('div');
+grid.id='';grid.classList.add('v41-device-wrap');content.id='content';grid.before(content);content.append(grid);
+for(const [i,device] of [first,second].entries()){
+  const card=grid.children[i];
+  Object.assign(card.dataset,{vegaEntity:device.entity_id,vegaRoom:'A',vegaArea:'a'});
+  card.querySelector('small').classList.add('device-status');
+}
+while(grid.children.length>2)grid.lastChild.remove();
+Object.assign(p,{ready:true,room:-1,rooms:[{name:'A',area_id:'a',devices:[first,second]}],pending:new Set(),
+  deviceMemoryIDs:[],_deviceCards:null, _lastDevices:{},updateHeaderNowPlaying(){}});
+p._screensaver.onHass=()=>{};
+for(const name of ['findRoom','deviceEntries','stateOf','stateInfo','tileStatus','pruneFanRotors','updateStates',
+  'collectDeviceCards','updateDeviceCard','prepareMorphReturn','updateHomeStates','watchSharedConfiguration','syncDeviceMemory'])
+  p[name]=proto[name];
+Object.defineProperty(p,'hass',Object.getOwnPropertyDescriptor(proto,'hass'));
+window.paints=[];
+p.paintDeviceCard=(card,device,age)=>{paints.push(device.entity_id);proto.paintDeviceCard.call(p,card,device,age);};
+window.firstCard=grid.firstElementChild;window.firstDevice=first;
+p.updateHomeStates();paints.length=0;
+""")
+                    result=page.evaluate('''()=>{
+                      const f=vegaFixture,p=f.panel;
+                      for(let i=0;i<50;i++)p.hass={...p._hass,states:{...p._hass.states,'sensor.unrelated':{state:String(i)}}};
+                      const unrelated=paints.splice(0);
+                      // Even the same object and mutated array must repaint.
+                      f.state['light.dimmer'].attributes.supported_color_modes[0]='onoff';
+                      p.hass=p._hass;
+                      const changed=paints.splice(0);
+                      p.pending.add('light.color');p.updateStates();
+                      const local=paints.splice(0);
+                      const caption=firstCard.querySelector('small').textContent;
+                      return {unrelated,changed,local,caption};
+                    }''')
+                    self.assertEqual([],result['unrelated'])
+                    self.assertEqual(['light.dimmer'],result['changed'])
+                    self.assertEqual(['light.color'],result['local'])
+                    self.assertEqual('tile.on',result['caption'])
+                    page.evaluate('vegaFixture.popup.open(firstDevice,firstCard)');self.settled(page)
+                    self.assertTrue(page.evaluate('''()=>{
+                      const f=vegaFixture;
+                      f.state['light.dimmer'].state='off';
+                      f.popup.close();
+                      const paintedOff=!firstCard.classList.contains('on');
+                      f.state['light.dimmer'].state='on';
+                      f.panel.hass=f.panel._hass;
+                      return paintedOff;
+                    }'''))
+                    self.settled(page)
+                    self.assertTrue(page.evaluate('firstCard.classList.contains("on") && firstCard.parentElement===vegaFixture.root.querySelector("#content > .v41-device-wrap")'))
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_config_draft_keeps_room_icon_while_catalog_loads(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    self.load_editor_module(page,'vega-config.js',"""
+const PALETTE_KINDS=[],ROOM_ENTITY_DOMAINS={devices:['light'],scenes:['scene'],cameras:['camera'],automations:['automation']};
+let loaded=false;
+const normalizeIcon=key=>loaded?key:'';
+const MDI_READY=new Promise(resolve=>{window.finishCatalog=()=>{loaded=true;resolve(true);};});
+const vegaRequest=async()=>[];
+""","""
+const p=vegaFixture.panel;
+p._hass.user={id:'admin',is_admin:true};p._v41.close=()=>{};
+Object.assign(p,{room:0,_sharedConfig:{rooms:[{name:'Living',icon:'mdi:sofa-outline',devices:[]}]},
+  _configRevision:'r1',_panelInfo:{config:{entry_id:'entry'}},escape:String,refreshChangedConfiguration(){},
+  saveSharedConfiguration:async devices=>{window.savedRoomIcon=devices.rooms[0].icon;return {devices,revision:'r2'};},
+  applyConfiguration(){}});
+p._configuration=installVegaConfiguration(p);
+""")
+                    page.evaluate('vegaFixture.panel._configuration.open({mode:"colors"})')
+                    page.evaluate('finishCatalog()')
+                    page.locator('[data-config-save]').click()
+                    self.assertEqual('mdi:sofa-outline',page.evaluate('window.savedRoomIcon'))
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_screen_power_sync_keeps_pending_deadline(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    self.load_editor_module(page,'vega-screen-power.js','',"""
+window.checkScreenDeadline=()=>{
+  let now=0,calls=0,scheduled=0,cancelled=0,playback=false;
+  const timers=new Map();
+  const p={isConnected:true,_v41:{screenPowerSettings:()=>({minutes:5,keepWhileMusic:true})},
+    _sharedConfig:{settings:{screen_entity:'switch.screen'}},screenState:()=> 'on',
+    mediaActive:()=>playback,sendScreenService(){++calls;}};
+  const clock={now:()=>now,schedule(fn,delay){timers.set(++scheduled,{fn,at:now+delay});return scheduled;},
+    cancel(id){++cancelled;timers.delete(id);}};
+  const power=installLockScreenPower(p,()=>true,clock);
+  const advance=ms=>{now+=ms;for(const [i,timer] of timers){if(timer.at<=now){timers.delete(i);timer.fn();}}};
+  power.sync();
+  for(let i=0;i<50;i++){++now;power.sync();}
+  const beforeActivity=[scheduled,cancelled];
+  power.activity();
+  advance(300000-50);
+  const stillOn=calls===0;
+  playback=true;
+  advance(50);
+  const keptOnForMusic=calls===0;
+  playback=false;power.sync();
+  advance(300000);power.sync();advance(300000);
+  power.destroy();
+  return {beforeActivity,stillOn,keptOnForMusic,calls,timers:timers.size};
+};
+""")
+                    self.assertEqual({'beforeActivity':[1,0],'stillOn':True,'keptOnForMusic':True,
+                                      'calls':1,'timers':0},page.evaluate('checkScreenDeadline()'))
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
     def real_mdi_fixture(self,page):
         # Actual shipped MDI renderer and vector data, including offline runs.
         if OFFLINE:

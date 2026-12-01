@@ -1,5 +1,5 @@
 /* VEGA HOME: custom dialogs for lights, fans, climate and simple switches. */
-import {fanCapabilities} from './vega-device-model.js?v=v214c1';
+import {fanCapabilities} from './vega-device-model.js?v=v215c1';
 
 // Display labels are localized; service values remain the original HA values.
 const LIGHT_COLORS = [
@@ -58,7 +58,7 @@ export function installVegaPopup(panel) {
   if (panel._popup) return panel._popup;
   const root = panel.shadowRoot;
   const t = (key, vars) => panel.t(key, vars);
-  const cssName='vega-popup.css',cssURL='/vega_home_static/vega-popup.css?v=v214c1';
+  const cssName='vega-popup.css',cssURL='/vega_home_static/vega-popup.css?v=v215c1';
   panel._surface?.registerStylesheet(cssName,cssURL);
   let pendingOpen=0,waitingOpen=false;
 
@@ -133,6 +133,7 @@ export function installVegaPopup(panel) {
   }
   function closePicker(instant=false){
     if(pickerClosing&&!instant)return;
+    if(picker.hidden&&!pickerAxis&&!pickerClosing&&!pickerAnimation)return;
     pickerClosing=true;picker.inert=true;
     const finish=()=>{
       picker.hidden=true;pickerClosing=false;pickerAxis='';pickerSignature='';picker.classList.remove('is-visible');picker.style.opacity='';
@@ -194,7 +195,7 @@ export function installVegaPopup(panel) {
   let focusBefore = null;
   let view = 'main'; // Switch view inside one dialog; never stack modal overlays.
   let chosenHS = [0,100];
-  let wheelActive = false,wheelPointer=null;
+  let wheelDrag=null;
   let optimistic = new Map();
   let optimisticTimer = null;
   let queuedCommand = null;
@@ -598,7 +599,7 @@ export function installVegaPopup(panel) {
 
   function render(force=false) {
     if (destroyed || !current || overlay.hidden) return;
-    if(!alive(entity())&&(dragging||sliderPreview)){cancelBrightness();sliderDrag=null;sliderPreview=null;clearTimeout(previewTimer);optimistic.clear();dragging=false;wheelActive=false;}
+    if(!alive(entity())&&(dragging||sliderPreview)){cancelBrightness();endWheel();sliderDrag=null;sliderPreview=null;clearTimeout(previewTimer);optimistic.clear();dragging=false;}
     if(dragging&&!force)return;
     const real=entity(),e=viewEntity();
     binary=isPowerOnly(real);
@@ -655,21 +656,31 @@ export function installVegaPopup(panel) {
 
   function glyphSlot(){return dialog.dataset.layout==='binary'?body.querySelector('.ap-binary-thumb'):dialog.dataset.layout==='brightness-only'?body.querySelector('.ap-dimmer-glyph'):kind==='light'&&view==='main'?headerLightIcon:kind==='fan'?body.querySelector('.ap-power-row .ap-device-icon'):null;}
   function paintedTarget(){return dialog.dataset.layout==='binary'?body.querySelector('.ap-binary-toggle'):dialog.dataset.layout==='brightness-only'?body.querySelector('.ap-brightness-shell'):dialog;}
+  function sourceRoomIndex(){
+    if(sourceIdentity.user!==panel._hass?.user?.id||sourceIdentity.entry!==panel._panelInfo?.config?.entry_id||sourceIdentity.tab!==panel.tab)return -1;
+    const ri=panel.findRoom?.(sourceIdentity.room,sourceIdentity.area)??-1;
+    if(panel.room!==(sourceIdentity.home?-1:ri))return -1;
+    return ri;
+  }
   function sourceEntry(){
+    const ri=sourceIdentity?sourceRoomIndex():-1;
+    if(sourceIdentity&&ri<0)return null;
     const entries=panel.deviceEntries?.()||[];
     if(!sourceIdentity)return entries.find(e=>e.device===current)||null;
-    if(sourceIdentity.user!==panel._hass?.user?.id||sourceIdentity.entry!==panel._panelInfo?.config?.entry_id||sourceIdentity.tab!==panel.tab)return null;
-    const ri=panel.findRoom?.(sourceIdentity.room,sourceIdentity.area);
-    if((sourceIdentity.home&&panel.room!==-1)||(!sourceIdentity.home&&panel.room!==ri))return null;
     const matches=entries.filter(e=>e.device.entity_id===sourceIdentity.entity&&e.roomIndex===ri);
     return matches.length===1?matches[0]:null;
   }
   function returnAnchor(){
     if(!sourceIdentity)return sourceAnchor?.isConnected?sourceAnchor:null;
-    const entry=sourceEntry();if(!entry)return null;
-    const room=panel.rooms?.[entry.roomIndex];
-    const nodes=[...root.querySelectorAll('.app .v41-card[data-device]')];
-    return nodes.find(n=>n.dataset.vegaEntity===sourceIdentity.entity&&n.dataset.vegaRoom===room?.name)||(panel._surface?.anchorSlot(sourceAnchor)?.isConnected?sourceAnchor:null);
+    const room=panel.rooms?.[sourceRoomIndex()];
+    if(!room||(room.devices||[]).filter(device=>device.entity_id===sourceIdentity.entity).length!==1)return null;
+
+    const matches=node=>node.dataset.vegaEntity===sourceIdentity.entity&&node.dataset.vegaRoom===room.name;
+    const slot=panel._surface?.anchorSlot(sourceAnchor);
+    if(sourceAnchor?.isConnected&&matches(sourceAnchor)&&
+        (sourceAnchor.matches('.app .v41-card[data-device]')||slot?.isConnected))return sourceAnchor;
+    // The grid may have been rebuilt while a modal was covering it.
+    return [...root.querySelectorAll('.app .v41-card[data-device]')].find(matches)||(slot?.isConnected?sourceAnchor:null);
   }
   function cancelBrightness(){
     const drag=sliderDrag;if(drag?.kind!=='brightness')return;
@@ -681,12 +692,12 @@ export function installVegaPopup(panel) {
     ++pendingOpen;waitingOpen=false;
     if(!current||overlay.hidden)return;
     const anchor=returnAnchor(),target=paintedTarget();
-    cancelBrightness();closePicker(true);overlay.inert=true;
+    cancelBrightness();endWheel();closePicker(true);overlay.inert=true;
     panel._surface?.close('device',{presentation:{overlay,target,anchor},instant:immediate});
     panel.clearFanMotion(overlay);
     clearTimeout(optimisticTimer);clearTimeout(previewTimer);optimistic.clear();queuedCommand=null;
     ++token;
-    current = null; kind = ''; busy = false; dragging = false; sliderDrag=null;sliderPreview=null; view = 'main'; wheelActive = false;
+    current = null; kind = ''; busy = false; dragging = false; sliderDrag=null;sliderPreview=null; view = 'main';
     errorText = ''; lastRendered = '';
     panel._surface?.restoreFocus(()=>returnAnchor()||(focusBefore?.isConnected&&(!sourceIdentity||focusBefore.dataset.vegaEntity===sourceIdentity.entity)?focusBefore:null)||root.getElementById('room-menu-toggle')||root.getElementById('theme-toggle'));
   }
@@ -785,8 +796,10 @@ export function installVegaPopup(panel) {
         ? [clamp(Number(hs[0]),0,359),clamp(Number(hs[1]),0,100)] : [0,100];
       view = 'color';lastRendered='';render(true);
     } else if (action === 'back-color') {
+      endWheel();
       view = 'main';lastRendered='';render(true);
     } else if (action === 'apply-color' && view === 'color') {
+      endWheel(true);
       view = 'main';lastRendered='';
       void service('light','turn_on',{hs_color:chosenHS});
     }
@@ -916,12 +929,11 @@ export function installVegaPopup(panel) {
       if(pct===0)perform('power','off');else void service('fan','set_percentage',{percentage:clamp(pct,1,100)});
     }
   }
-  function updateWheel(event) {
-    const el = body.querySelector('[data-wheel]');
-    if (!el) return;
+  function updateWheel({el,marker,preview,x,y}) {
+    if (!el.isConnected) return;
     const r = el.getBoundingClientRect();
-    const dx = event.clientX - (r.left+r.width/2);
-    const dy = event.clientY - (r.top+r.height/2);
+    const dx = x - (r.left+r.width/2);
+    const dy = y - (r.top+r.height/2);
     const radius = Math.max(1,Math.min(r.width,r.height)/2);
     const hue = ((Math.atan2(dx,-dy)*180/Math.PI)+360)%360;
     const saturation = clamp(Math.hypot(dx,dy)/radius*100,0,100);
@@ -929,23 +941,47 @@ export function installVegaPopup(panel) {
     el.style.setProperty('--dot-x',(50 + Math.sin(hue*Math.PI/180)*saturation/2)+'%');
     el.style.setProperty('--dot-y',(50 - Math.cos(hue*Math.PI/180)*saturation/2)+'%');
     el.setAttribute('aria-valuenow',String(Math.round(hue)));
-    const marker = el.querySelector('.ap-wheel-marker');
     if (marker) marker.style.background = `hsl(${hue} 100% 50%)`;
-    const preview = body.querySelector('.ap-color-preview');
     if (preview) preview.style.background = `hsl(${hue} ${saturation}% 50%)`;
   }
   function wheelDown(event) {
     const el = event.target.closest('[data-wheel]');
-    if (!el || event.button!==0 || !current || overlay.inert || !alive(entity()) || view!=='color' || wheelActive) return;
+    if (!el || event.button!==0 || !current || overlay.inert || !alive(entity()) || view!=='color' || wheelDrag) return;
     event.preventDefault();event.stopPropagation();
-    wheelActive = true;wheelPointer=event.pointerId;dragging = true;
-    el.setPointerCapture?.(event.pointerId);
-    updateWheel(event);
+    wheelDrag={el,id:event.pointerId,marker:el.querySelector('.ap-wheel-marker'),preview:body.querySelector('.ap-color-preview'),
+      x:event.clientX,y:event.clientY,frame:0};
+    dragging=true;
+    try{el.setPointerCapture?.(event.pointerId);}catch(_){}
+    updateWheel(wheelDrag);
   }
   function wheelMove(event) {
-    if (wheelActive&&wheelPointer===event.pointerId) {event.preventDefault();updateWheel(event);}
+    const drag=wheelDrag;
+    if(!drag||drag.id!==event.pointerId)return;
+    event.preventDefault();
+    drag.x=event.clientX;drag.y=event.clientY;
+    // Use the current rect at paint time, including layout or scroll changes
+    // during the gesture. Multiple input events share a single DOM update.
+    if(!drag.frame)drag.frame=requestAnimationFrame(()=>{
+      drag.frame=0;
+      if(wheelDrag===drag)updateWheel(drag);
+    });
   }
-  function wheelUp(event) {if(wheelActive&&wheelPointer===event.pointerId){wheelActive=false;wheelPointer=null;dragging=false;}}
+  function flushWheel(drag){
+    if(!drag?.frame)return;
+    cancelAnimationFrame(drag.frame);drag.frame=0;
+    updateWheel(drag);
+  }
+  function endWheel(flush=false) {
+    const drag=wheelDrag;
+    if(!drag)return;
+    wheelDrag=null;dragging=false;
+    if(flush)flushWheel(drag);
+    else cancelAnimationFrame(drag.frame);
+    try{if(drag.el.hasPointerCapture?.(drag.id))drag.el.releasePointerCapture(drag.id);}catch(_){}
+  }
+  function wheelUp(event) {
+    if(wheelDrag?.id===event.pointerId)endWheel(true);
+  }
   function wheelKey(event) {
     const el = event.target.closest('[data-wheel]');
     if (!el || view!=='color') return;
@@ -954,6 +990,7 @@ export function installVegaPopup(panel) {
     if (event.key==='ArrowLeft' || event.key==='ArrowDown') delta = -5;
     if (!delta) return;
     event.preventDefault();
+    flushWheel(wheelDrag);
     chosenHS[0] = (chosenHS[0] + delta + 360)%360;
     const a=chosenHS[0]*Math.PI/180, sat=chosenHS[1];
     el.style.setProperty('--dot-x', (50+Math.sin(a)*sat/2)+'%');
@@ -1027,7 +1064,7 @@ export function installVegaPopup(panel) {
         });return true;
       }
       waitingOpen=false;
-      cancelBrightness();closePicker(true);
+      cancelBrightness();endWheel();closePicker(true);
       if(sourceEntity!==d.entity_id||sourceAnchor!==(anchor?.closest?.('.v41-card')||anchor)){panel._surface?.prepareGlyphRender?.(overlay,null,anchor);panel.clearFanMotion(overlay);}
       if (overlay.hidden) focusBefore = root.activeElement;
       clearTimeout(previewTimer);clearTimeout(optimisticTimer);optimistic.clear();queuedCommand=null;
@@ -1035,7 +1072,7 @@ export function installVegaPopup(panel) {
       const item=sourceAnchor?.dataset?.originRoom,room=item!==undefined?panel.rooms?.[Number(item)]:null;
       sourceIdentity=room?{entity:d.entity_id,room:room.name,area:room.area_id,home:panel.room===-1,user:panel._hass?.user?.id,entry:panel._panelInfo?.config?.entry_id,tab:panel.tab}:null;
       current = d; kind = type; binary=false;ownerUser=panel._hass?.user?.id;ownerEntry=panel._panelInfo?.config?.entry_id;
-      token++;lastPointerCommit=null;suppressBrightnessClick=false; busy=false; dragging=false;sliderDrag=null;sliderPreview=null; view='main';wheelActive=false;lastRendered=''; errorText='';
+      token++;lastPointerCommit=null;suppressBrightnessClick=false; busy=false; dragging=false;sliderDrag=null;sliderPreview=null; view='main';lastRendered=''; errorText='';
       title.textContent=panel.deviceName(d) || d.entity_id;
       overlay.hidden=false;overlay.classList.add('ap-visible');overlay.inert=true;
       body.scrollTop=0;panel.rememberDeviceState?.(current.entity_id);render(true);
@@ -1066,7 +1103,7 @@ export function installVegaPopup(panel) {
       closePicker(true);picker.removeEventListener('click',pickerClick);
       destroyed=true;++pendingOpen;waitingOpen=false;
       panel._surface?.close('device');
-      ++token;cancelBrightness();clearTimeout(optimisticTimer);clearTimeout(previewTimer);
+      ++token;cancelBrightness();endWheel();clearTimeout(optimisticTimer);clearTimeout(previewTimer);
       clearTimeout(pickerCloseTimer);
       overlay.removeEventListener('pointerdown',resetBrightnessClick,true);
       overlay.removeEventListener('click',click);

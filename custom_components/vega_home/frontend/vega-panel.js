@@ -1,16 +1,40 @@
-import {DEFAULT_ICONS,normalizeIcon,entityKind,mdiIconMarkup,paletteStyle,MDI_READY} from './vega-icons.js?v=v214c1';
-import {fanCapabilities,climateControls,monitoredPlayers} from './vega-device-model.js?v=v214c1';
-import {installVegaLocale,LOCALE_WORDS,LANGUAGE_META} from './vega-i18n.js?v=v214c1';
-import { installVegaConfiguration } from './vega-config.js?v=v214c1';
-import { installVegaAppearance } from "./vega-v41.js?v=v214c1";
-import { installVegaSurface } from "./vega-surface.js?v=v214c1";
-import {vegaRequest} from './vega-request.js?v=v214c1';
+import {DEFAULT_ICONS,normalizeIcon,entityKind,mdiIconMarkup,paletteStyle,MDI_READY} from './vega-icons.js?v=v215c1';
+import {fanCapabilities,climateControls,monitoredPlayers} from './vega-device-model.js?v=v215c1';
+import {installVegaLocale,LOCALE_WORDS,LANGUAGE_META} from './vega-i18n.js?v=v215c1';
+import { installVegaConfiguration } from './vega-config.js?v=v215c1';
+import { installVegaAppearance } from "./vega-v41.js?v=v215c1";
+import { installVegaSurface } from "./vega-surface.js?v=v215c1";
+import {vegaRequest} from './vega-request.js?v=v215c1';
 const DEVICE_MEMORY_FIELDS = {
   light:['brightness','color_mode','color_temp_kelvin','hs_color','effect'],
   climate:['temperature','fan_mode','swing_mode','swing_horizontal_mode','target_temp_high','target_temp_low','preset_mode'],
   fan:['percentage','preset_mode','direction','oscillating'],
   switch:[],select:[]
 };
+// Attributes read by stateInfo, tileStatus and paintDeviceCard. Keep copies
+// of array values so an in-place HA attribute update also invalidates a tile.
+const DEVICE_CARD_FIELDS = {
+  light: ['brightness', 'supported_color_modes'],
+  climate: ['temperature', 'current_temperature'],
+  fan: ['percentage', 'percentage_step', 'supported_features', 'preset_mode', 'preset_modes'],
+  media_player: ['media_title', 'device_class'],
+  sensor: ['unit_of_measurement'],
+  binary_sensor: ['unit_of_measurement']
+};
+const NO_CARD_FIELDS = [];
+function sameAttribute(value, previous) {
+  return Array.isArray(value)
+    ? Array.isArray(previous) && value.length === previous.length && value.every((v, i) => v === previous[i])
+    : value === previous;
+}
+function isUnavailable(state) {
+  return !state || state === 'unknown' || state === 'unavailable';
+}
+function unavailableMinutes(entity) {
+  const minutes = Math.floor((Date.now() - Date.parse(entity?.last_changed || '')) / 60000);
+  if (!Number.isFinite(minutes) || minutes < 1) return 0;
+  return minutes < 60 ? minutes : Math.floor(minutes / 60) * 60;
+}
 // The compact Home layout and short touch landscape viewports use the phone policy.
 const PHONE_VIEWPORT = '(max-width: 478.99px), (pointer: coarse) and (max-width: 1024px) and (max-height: 460px)';
 /* Render bundled English immediately while loading the selected locale. */
@@ -27,6 +51,7 @@ class VegaHomePanel extends HTMLElement {
     this._lastRegularRoom = 0;
     this._deviceFilter = 'all';
     this._homeDeviceIndex = [];
+    this._deviceCards = null;
     this.tab = 0;
     this.tabTransition = null;
     this.deviceMemoryIDs = [];
@@ -76,7 +101,7 @@ class VegaHomePanel extends HTMLElement {
   // The version displayed by every settings/editor dialog follows the HA
   // integration manifest so dialogs display the current integration version.
   get releaseVersion() {
-    return this._panelInfo?.config?.integration_version || '2.1.4';
+    return this._panelInfo?.config?.integration_version || '2.1.5';
   }
 
   /* KẾT NỐI HOME ASSISTANT */
@@ -184,9 +209,9 @@ class VegaHomePanel extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
       <style>${this.styles()}</style>
-      <link rel="stylesheet" href="/vega_home_static/vega-style.css?v=v214c1">
-      <link rel="stylesheet" href="/vega_home_static/vega-v41.css?v=v214c1">
-      <link rel="stylesheet" href="/vega_home_static/vega-setup.css?v=v214c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-style.css?v=v215c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-v41.css?v=v215c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-setup.css?v=v215c1">
 
       <div class="app">
 
@@ -343,7 +368,7 @@ class VegaHomePanel extends HTMLElement {
     if(!this.isLockAllowed())return Promise.resolve(null);
     if(this._screensaver)return Promise.resolve(this._screensaver);
     if(this._screensaverLoading)return this._screensaverLoading;
-    this._screensaverLoading=import("/vega_home_static/vega-screensaver.js?v=v214c1")
+    this._screensaverLoading=import("/vega_home_static/vega-screensaver.js?v=v215c1")
       .then(({ installVegaScreensaver }) => {
         if (this.isConnected&&this.isLockAllowed()) {
           this._screensaver = installVegaScreensaver(this);
@@ -361,7 +386,7 @@ class VegaHomePanel extends HTMLElement {
   loadPopup() {
     if(this._popup || this._popupLoading)return;
     this._popupLoading=true;
-    import("/vega_home_static/vega-popup.js?v=v214c1")
+    import("/vega_home_static/vega-popup.js?v=v215c1")
       .then(({ installVegaPopup }) => {
         if (this.isConnected) {
           this._popup = installVegaPopup(this);
@@ -375,7 +400,7 @@ class VegaHomePanel extends HTMLElement {
   loadMedia() {
     if(this._media)return Promise.resolve(this._media);
     if(this._mediaLoading)return this._mediaLoading;
-    this._mediaLoading=import('/vega_home_static/vega-media.js?v=v214c1')
+    this._mediaLoading=import('/vega_home_static/vega-media.js?v=v215c1')
       .then(({ installVegaMedia }) => {
         if (this.isConnected) {
           this._media = installVegaMedia(this);
@@ -460,7 +485,7 @@ class VegaHomePanel extends HTMLElement {
   loadMusicPage() {
     if(this._musicPage||this._musicPageLoading)return;
     this._musicPageLoading=true;
-    import('/vega_home_static/vega-music-page.js?v=v214c1')
+    import('/vega_home_static/vega-music-page.js?v=v215c1')
       .then(({installVegaMusicPage}) => {
         if(this.isConnected){this._musicPage=installVegaMusicPage(this);
           if(this._musicOpenQueued){this._musicOpenQueued=false;this._musicPage.open(...this._musicOrigin);}}
@@ -503,6 +528,7 @@ class VegaHomePanel extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._deviceCards = null;
     ++this._headerArtworkEpoch;
     this._headerArtworkPending='';this._headerArtworkOwner='';
     this._locale?.destroy();this._locale=null;
@@ -828,6 +854,7 @@ class VegaHomePanel extends HTMLElement {
     this._configOwner={user,entry};
     this._sharedConfig=structuredClone(config);this._configRevision=revision;
     this.rooms=this._sharedConfig.rooms;
+    this._deviceCards=null;
     if(keepView){
       const index=this.findRoom(activeRoomName??view.roomName,view.areaID);
       this.room=view.home&&this._v41?.showHomeTab?.()?-1:(index>=0?index:Math.max(0,Math.min(view.index,this.rooms.length-1)));
@@ -1040,8 +1067,7 @@ class VegaHomePanel extends HTMLElement {
       if(!['string','number','boolean'].includes(typeof v)&&
         !(isArray&&v.length<=4&&v.every(x=>typeof x==='number')))continue;
       const old=saved[key];
-      const equal=isArray?Array.isArray(old)&&v.length===old.length&&v.every((x,i)=>x===old[i]):v===old;
-      if(equal)continue;
+      if(sameAttribute(v,old))continue;
       if(attributes===saved)attributes={...saved};
       attributes[key]=isArray?v.slice():v;
     }
@@ -1053,7 +1079,7 @@ class VegaHomePanel extends HTMLElement {
   // Record values edited in our popups even if HA still reports the prior state.
   noteDeviceCommand(id,domain,action,data={}) {
     if(!id || ['turn_off'].includes(action)||(domain==='climate'&&action==='set_hvac_mode'&&data.hvac_mode==='off'))return;
-    this.rememberDeviceState(id);
+    this.rememberDeviceState(id,false);
     const old=this._lastDevices[id]||{state:domain==='climate'?'cool':'on',attributes:{}};
     const attributes={...old.attributes};let state=old.state;
     if(domain==='light'&&action==='turn_on') {
@@ -1131,11 +1157,7 @@ class VegaHomePanel extends HTMLElement {
     const entity = this.stateOf(device);
     const state = entity?.state;
 
-    if (
-      !state ||
-      state === "unknown" ||
-      state === "unavailable"
-    ) {
+    if (isUnavailable(state)) {
       return {
         on: false,
         unavailable: true,
@@ -1200,15 +1222,12 @@ class VegaHomePanel extends HTMLElement {
 
 
   // : concise Apple Home tile captions. Does not alter popup/HA semantics.
-  tileStatus(device,info) {
+  tileStatus(device,info,offlineMinutes) {
     if(info.unavailable){
-      const entity=this.stateOf(device);
-      const changed=Date.parse(entity?.last_changed||'');
-      const elapsed=Number.isFinite(changed)?Math.max(0,Date.now()-changed):NaN;
-      const unit=Number.isFinite(elapsed) && elapsed>=60000
-        ? (elapsed>=3600000 ? {num:Math.floor(elapsed/3600000),kind:'hour'} : {num:Math.floor(elapsed/60000),kind:'minute'}) : null;
-      const base=this.t('status.unavailable');if(!unit)return base;
-      let duration;try{duration=new Intl.NumberFormat(this.language,{style:'unit',unit:unit.kind,unitDisplay:'narrow'}).format(unit.num);}catch(_){duration=String(unit.num);}
+      const minutes=offlineMinutes??unavailableMinutes(this.stateOf(device));
+      const base=this.t('status.unavailable');if(!minutes)return base;
+      const [count,unit]=minutes>=60?[minutes/60,'hour']:[minutes,'minute'];
+      let duration;try{duration=new Intl.NumberFormat(this.language,{style:'unit',unit,unitDisplay:'narrow'}).format(count);}catch(_){duration=String(count);}
       return `${base} ${duration}`;
     }
     // Display categories do not grant a switch fan/climate/lock capabilities.
@@ -1298,6 +1317,7 @@ class VegaHomePanel extends HTMLElement {
     const room = home?null:this.rooms[this.room];
 
     if (!home && !room) {
+      this._deviceCards=null;
       this._v41?.endTileResize();
       this.cancelTabTransition();
       this.stopCamera();this.setRoomMenu(false);this.closeDeviceFilter();
@@ -1443,6 +1463,7 @@ class VegaHomePanel extends HTMLElement {
     this._surface?.untrack('camera');
     if (!this._surface?.hasPopup() && !this._popup?.isOpen() && !this._musicPage?.isOpen()) this._screensaver?.resume();
     const content = this.shadowRoot.getElementById('content');
+    this._deviceCards = null;
     content.scrollTop=0;
     if (this.tab === 1) this.renderCamera(content);
     else if (this.tab === 2 || this.tab === 3)
@@ -1777,34 +1798,53 @@ class VegaHomePanel extends HTMLElement {
   updateStates({underCover=false}={}) {
     if (!this.rooms.length || this.shadowRoot.querySelector('.app')?.hidden || (this._surface?.hasModal()&&!underCover)) return;
 
-    this.pruneFanRotors?.();
-    // Device count stays accurate across Home/room categories, not only Devices.
-    const entries=this.deviceEntries();
-    const devices=entries.map(entry=>entry.device);
-    const cards=new Map(Array.from(this.tab===0?
-      this.shadowRoot.querySelectorAll('#content > .v41-device-wrap [data-device]'):[])
-      .map(card=>[Number(card.dataset.device),card]));
-
-
-    for (
-      const [index, device]
-      of devices.entries()
-    ) {
-      const card=cards.get(index);
-
-      if (!card) continue;
-
-      this.paintDeviceCard(card,device);
+    if (this.tab===0) {
+      this.pruneFanRotors();
+      this._deviceCards ??= this.collectDeviceCards();
+      for (const entry of this._deviceCards.values()) {
+        // A lifted original belongs to Surface until its slot is restored.
+        if (entry.card.parentElement===entry.grid) this.updateDeviceCard(entry);
+      }
     }
-
-    const info =
-      this.shadowRoot.getElementById(
-        "info"
-      );
 
     // The header no longer displays an always-on device counter. Preserve
     // the small status node only for transient command errors.
-    if(info&&!this.errorTimer&&info.textContent)info.textContent='';
+    if (!this.errorTimer) {
+      const info=this.shadowRoot.getElementById('info');
+      if(info?.textContent)info.textContent='';
+    }
+  }
+
+  collectDeviceCards() {
+    const entries=this.deviceEntries();
+    const cards=new Map();
+    for (const card of this.shadowRoot.querySelectorAll('#content > .v41-device-wrap [data-device]')) {
+      const device=entries[Number(card.dataset.device)]?.device;
+      if (device) {
+        const fields=DEVICE_CARD_FIELDS[device.entity_id.split('.')[0]] || NO_CARD_FIELDS;
+        cards.set(card,{card,grid:card.parentElement,device,fields,painted:null});
+      }
+    }
+    return cards;
+  }
+
+  updateDeviceCard(entry) {
+    const {card,device,fields,painted}=entry;
+    const entity=this.stateOf(device);
+    const state=entity?.state,attributes=entity?.attributes;
+    const busy=this.pending.has(device.entity_id);
+    const age=isUnavailable(state)?unavailableMinutes(entity):0;
+    if (painted && painted.state===state && painted.busy===busy && painted.age===age &&
+        painted.language===this.language && fields.every((key,i)=>sameAttribute(attributes?.[key],painted.values[i]))) return;
+
+    this.paintDeviceCard(card,device,age);
+    entry.painted={
+      state,busy,age,language:this.language,
+      values:fields.map(key=>{
+        const value=attributes?.[key];
+        return Array.isArray(value)?value.slice():value;
+      })
+    };
   }
 
   // Refresh the lifted original only when its stable room/entity identity
@@ -1812,12 +1852,18 @@ class VegaHomePanel extends HTMLElement {
   prepareMorphReturn(card) {
     const d=card?.dataset;
     if(!d?.vegaEntity||!Array.isArray(this.rooms))return false;
-    const ri=this.findRoom(d.vegaRoom,d.vegaArea),matches=this.deviceEntries().filter(e=>e.roomIndex===ri&&e.device.entity_id===d.vegaEntity);
+    const roomIndex=this.findRoom(d.vegaRoom,d.vegaArea);
+    if (roomIndex<0 || (this.room!==-1 && this.room!==roomIndex)) return false;
+    const matches=(this.rooms[roomIndex]?.devices||[]).filter(device=>device.entity_id===d.vegaEntity);
     if(matches.length!==1)return false;
-    this.paintDeviceCard(card,matches[0].device);return true;
+    // The lifted card may be painted again before a new HA state arrives.
+    // Invalidate its old on-grid snapshot so the handoff compares correctly.
+    const entry=this._deviceCards?.get(card);
+    if (entry) entry.painted=null;
+    this.paintDeviceCard(card,matches[0]);return true;
   }
 
-  paintDeviceCard(card,device) {
+  paintDeviceCard(card,device,offlineMinutes) {
     const info=this.stateInfo(device);
     const currentTemp=card.querySelector('.climate-current');
     if(currentTemp){
@@ -1859,7 +1905,7 @@ class VegaHomePanel extends HTMLElement {
     card.classList.toggle('device-is-playing',device.entity_id.startsWith('media_player.')&&this.deviceKind(device)==='homepod'&&info.on);
     const cardLabel=`${this.deviceName(device)} · ${info.text}`;
     if(card.getAttribute('aria-label')!==cardLabel)card.setAttribute('aria-label',cardLabel);
-    const statusNode=card.querySelector('.device-status'),statusText=this.tileStatus(device,info);
+    const statusNode=card.querySelector('.device-status'),statusText=this.tileStatus(device,info,offlineMinutes);
     if(statusNode&&statusNode.textContent!==statusText)statusNode.textContent=statusText;
   }
 

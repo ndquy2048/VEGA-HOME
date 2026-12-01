@@ -1,5 +1,13 @@
 # VEGA HOME releases
 
+## 2.1.5 — Dashboard and popup performance
+
+- Update device cards when their displayed state changes. Keep the lifted card and the dashboard in sync during the popup return.
+- Reuse the original tile for the return and focus handoff when it still belongs to the current view. Continue the animation through resize events with unchanged viewport geometry.
+- Coalesce color-wheel movement to one update per frame and apply the final sample if the gesture ends before the next frame.
+- Refresh Startup and image-helper labels when their settings are visible, retain the screen-off timer across unchanged HA updates, and consolidate device-memory writes from the same command.
+- Preserve saved room icons while the MDI catalog loads.
+
 ## 2.1.4 — Dimmer controls and clipped-card transitions
 
 - Integrate the original MDI power icon into brightness-only sliders, with independent power and brightness input, remembered brightness, and an empty OFF fill.

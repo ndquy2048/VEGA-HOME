@@ -1,6 +1,6 @@
-import {DEVICE_ICONS,DEVICE_TYPES,ICON_GROUPS,KIND_CHOICES,normalizeIcon,mdiIconMarkup,COLOR_PALETTE,PALETTE_KINDS,kindPalette,MDI_READY} from './vega-icons.js?v=v214c1';
-import {ROOM_ENTITY_DOMAINS,roomAreaEntities} from './vega-device-model.js?v=v214c1';
-import {vegaRequest} from './vega-request.js?v=v214c1';
+import {DEVICE_ICONS,DEVICE_TYPES,ICON_GROUPS,KIND_CHOICES,normalizeIcon,mdiIconMarkup,COLOR_PALETTE,PALETTE_KINDS,kindPalette,MDI_READY} from './vega-icons.js?v=v215c1';
+import {ROOM_ENTITY_DOMAINS,roomAreaEntities} from './vega-device-model.js?v=v215c1';
+import {vegaRequest} from './vega-request.js?v=v215c1';
 /* Draft-only editor: browse HA entities, then customize the selected tiles. */
 export function installVegaConfiguration(panel) {
   const root=panel.shadowRoot,esc=value=>panel.escape(value),t=(key,vars)=>panel.t(key,vars);
@@ -435,7 +435,14 @@ export function installVegaConfiguration(panel) {
     returnMode=mode==='colors'?'rooms':mode;
     panel._v41?.close();focusBefore=root.activeElement;owner=panel._hass.user.id;entryID=panel._panelInfo.config.entry_id;
     draft=structuredClone(panel._sharedConfig);draft.settings||={};draft.settings.kind_colors||={};
-    for(const room of draft.rooms){room.icon=normalizeIcon(room.icon,true)||'mdi:home-outline';for(const item of room.devices||[])if(item.entity_id.startsWith('climate.')){item.extra_controls=panel.climateControls(item).map(control=>({...control}));delete item.vanes;}}
+    for(const room of draft.rooms){
+      // The server validated stored MDI keys. A temporary display fallback
+      // while the vector catalog loads must never replace the saved choice.
+      if(typeof room.icon!=='string'||!/^mdi:[a-z0-9-]+$/.test(room.icon))room.icon=normalizeIcon(room.icon,true)||'mdi:home-outline';
+      for(const item of room.devices||[])if(item.entity_id.startsWith('climate.')){
+        item.extra_controls=panel.climateControls(item).map(control=>({...control}));delete item.vanes;
+      }
+    }
     revision=panel._configRevision;
     initialRooms=draft.rooms.slice();roomNameOpen=false;
     selected=Number.isInteger(options.roomIndex)&&draft.rooms[options.roomIndex]?options.roomIndex:Math.min(panel.room,Math.max(0,draft.rooms.length-1));
