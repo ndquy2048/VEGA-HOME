@@ -158,7 +158,7 @@ class BrowserPopupTests(unittest.TestCase):
                     self.assertFalse(errors,errors)
                 finally:ctx.close()
 
-    def test_color_wheel_applies_last_move_without_waiting_for_a_frame(self):
+    def test_color_wheel_uses_release_position_without_waiting_for_a_frame(self):
         for engine in self.engines:
             with self.subTest(engine=engine):
                 ctx,page,errors=self.fixture(engine)
@@ -178,14 +178,67 @@ class BrowserPopupTests(unittest.TestCase):
                       for(let i=0;i<240;i++)send('pointermove',x,y-i/2);
                       send('pointermove',x+Math.min(r.width,r.height)/4,y);
                       const beforeRelease=reads;
-                      send('pointerup',x,y);
+                      send('pointerup',x,y+Math.min(r.width,r.height)/4);
                       f.root.querySelector('[data-action="apply-color"]').click();
                       return {beforeRelease,reads,calls:f.data.calls};
                     }''')
                     self.assertEqual(1,result['beforeRelease'])
                     self.assertEqual(2,result['reads'])
                     self.assertEqual([{'domain':'light','action':'turn_on',
-                                      'payload':{'entity_id':'light.color','hs_color':[90,50]}}],result['calls'])
+                                      'payload':{'entity_id':'light.color','hs_color':[180,50]}}],result['calls'])
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_color_wheel_cancel_and_lost_capture(self):
+        for engine in self.engines:
+            for terminal,hue,saturation in (('pointercancel',110,100),('lostpointercapture',90,50)):
+                with self.subTest(engine=engine,terminal=terminal):
+                    ctx,page,errors=self.fixture(engine)
+                    try:
+                        page.evaluate("vegaFixture.open('color')");self.settled(page)
+                        page.locator('[data-action="open-color"]').click()
+                        result=page.evaluate('''terminal=>{
+                          const f=vegaFixture,w=f.root.querySelector('[data-wheel]'),r=w.getBoundingClientRect();
+                          const x=r.left+r.width/2,y=r.top+r.height/2;
+                          const send=(type,clientX,clientY)=>w.dispatchEvent(new PointerEvent(type,{
+                            pointerId:1,bubbles:true,cancelable:true,button:0,clientX,clientY
+                          }));
+                          send('pointerdown',x,y);
+                          send('pointermove',x+Math.min(r.width,r.height)/4,y);
+                          send(terminal,0,0);
+                          send('pointerup',0,0);
+                          const before=f.data.calls.length;
+                          f.root.querySelector('[data-action="apply-color"]').click();
+                          return {before,calls:f.data.calls};
+                        }''',terminal)
+                        self.assertEqual(0,result['before'])
+                        self.assertEqual([{'domain':'light','action':'turn_on',
+                                          'payload':{'entity_id':'light.color','hs_color':[hue,saturation]}}],result['calls'])
+                        self.assertFalse(errors,errors)
+                    finally:ctx.close()
+
+    def test_brightness_drag_ignores_resize_until_track_geometry_changes(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine,ios=True)
+                try:
+                    page.evaluate("vegaFixture.open('light')");self.settled(page)
+                    result=page.evaluate('''()=>{
+                      const f=vegaFixture,s=f.root.querySelector('.ap-brightness-shell'),r=s.getBoundingClientRect();
+                      const send=(type,pointerId,clientY)=>s.dispatchEvent(new PointerEvent(type,{
+                        pointerId,bubbles:true,cancelable:true,button:0,clientY
+                      }));
+                      send('pointerdown',1,r.top+10);
+                      dispatchEvent(new Event('resize'));
+                      send('pointerup',1,r.top+r.height*.4);
+                      send('pointerdown',2,r.top+10);
+                      s.getBoundingClientRect=()=>new DOMRect(r.left,r.top+12,r.width,r.height);
+                      dispatchEvent(new Event('resize'));
+                      send('pointerup',2,r.top+10);
+                      return f.data.calls;
+                    }''')
+                    self.assertEqual([{'domain':'light','action':'turn_on',
+                                      'payload':{'entity_id':'light.dimmer','brightness_pct':60}}],result)
                     self.assertFalse(errors,errors)
                 finally:ctx.close()
 
@@ -206,15 +259,18 @@ for(const [i,device] of [first,second].entries()){
 }
 while(grid.children.length>2)grid.lastChild.remove();
 Object.assign(p,{ready:true,room:-1,rooms:[{name:'A',area_id:'a',devices:[first,second]}],pending:new Set(),
-  deviceMemoryIDs:[],_deviceCards:null, _lastDevices:{},updateHeaderNowPlaying(){}});
+  _deviceMemoryFields:new Map(),_deviceCards:null, _lastDevices:{},updateHeaderNowPlaying(){},
+  _configOwner:{},_configEpoch:0,rememberRoom(){},captureHomeView:()=>({home:true})});
 p._screensaver.onHass=()=>{};
+p._v41.showHomeTab=()=>true;
 for(const name of ['findRoom','deviceEntries','stateOf','stateInfo','tileStatus','pruneFanRotors','updateStates',
-  'collectDeviceCards','updateDeviceCard','prepareMorphReturn','updateHomeStates','watchSharedConfiguration','syncDeviceMemory'])
+  'collectDeviceCards','updateDeviceCard','resolveCardDevice','prepareMorphReturn','updateHomeStates','watchSharedConfiguration',
+  'syncDeviceMemory','recordDeviceState','persistDeviceMemory','applyConfiguration','onCardRestored'])
   p[name]=proto[name];
 Object.defineProperty(p,'hass',Object.getOwnPropertyDescriptor(proto,'hass'));
 window.paints=[];
 p.paintDeviceCard=(card,device,age)=>{paints.push(device.entity_id);proto.paintDeviceCard.call(p,card,device,age);};
-window.firstCard=grid.firstElementChild;window.firstDevice=first;
+window.firstCard=grid.firstElementChild;window.secondCard=grid.lastElementChild;window.firstDevice=first;
 p.updateHomeStates();paints.length=0;
 """)
                     result=page.evaluate('''()=>{
@@ -235,17 +291,55 @@ p.updateHomeStates();paints.length=0;
                     self.assertEqual(['light.color'],result['local'])
                     self.assertEqual('tile.on',result['caption'])
                     page.evaluate('vegaFixture.popup.open(firstDevice,firstCard)');self.settled(page)
-                    self.assertTrue(page.evaluate('''()=>{
+                    handoff=page.evaluate('''()=>{
                       const f=vegaFixture;
+                      const p=f.panel,room=p.rooms[0];
                       f.state['light.dimmer'].state='off';
+                      f.state['light.color'].attributes.brightness=204;
+                      // Update config while the first card is lifted and
+                      // deliberately leave the second card at its old index.
+                      p.applyConfiguration({rooms:[{...room,devices:room.devices.slice().reverse()}]},'new',{render:false});
+                      p._homeRenderPending=false;
+                      p.updateStates({underCover:true});
+                      const correctSecond=secondCard.classList.contains('on')&&
+                        secondCard.getAttribute('aria-label').startsWith('light.color ·')&&
+                        secondCard.querySelector('.device-status').textContent==='80%';
                       f.popup.close();
                       const paintedOff=!firstCard.classList.contains('on');
                       f.state['light.dimmer'].state='on';
                       f.panel.hass=f.panel._hass;
-                      return paintedOff;
-                    }'''))
+                      return {paintedOff,correctSecond};
+                    }''')
+                    self.assertEqual({'paintedOff':True,'correctSecond':True},handoff)
                     self.settled(page)
                     self.assertTrue(page.evaluate('firstCard.classList.contains("on") && firstCard.parentElement===vegaFixture.root.querySelector("#content > .v41-device-wrap")'))
+                    self.assertFalse(errors,errors)
+                finally:ctx.close()
+
+    def test_device_memory_tracks_in_place_changes_and_keeps_last_on_value(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                ctx,page,errors=self.fixture(engine)
+                try:
+                    self.load_editor_module(page,'vega-panel.js','',"""
+window.readDeviceMemory=()=>{
+  const p=document.createElement('vega-home');
+  const state={state:'on',attributes:{brightness:120,hs_color:[30,60]}};
+  p._hass={states:{'light.test':state}};
+  p._lastDevices={};
+  p._deviceMemoryFields.set('light.test',DEVICE_MEMORY_FIELDS.light);
+  let writes=0;p.persistDeviceMemory=()=>{++writes;};
+  p.syncDeviceMemory();
+  for(let i=0;i<50;i++)p.syncDeviceMemory();
+  state.attributes.brightness=166;state.attributes.hs_color[0]=90;
+  p.syncDeviceMemory();
+  state.state='off';delete state.attributes.brightness;
+  p.syncDeviceMemory();
+  return {writes,saved:p.lastDeviceSettings('light.test')};
+};
+""")
+                    self.assertEqual({'writes':2,'saved':{'state':'on','attributes':{'brightness':166,'hs_color':[90,60]}}},
+                                     page.evaluate('readDeviceMemory()'))
                     self.assertFalse(errors,errors)
                 finally:ctx.close()
 
@@ -1286,7 +1380,7 @@ const d={entity_id:'switch.test'};
 p._hass.user={id:'fixture-user'};p._panelInfo={config:{entry_id:'fixture-entry'}};
 Object.assign(p,{room:-1,rooms:[{name:'A',devices:[d]}],pending:new Set(),
  stateOf:d=>p._hass.states[d.entity_id],stateInfo:d=>({on:p._hass.states[d.entity_id]?.state==='on',unavailable:false,text:p._hass.states[d.entity_id]?.state}),tileStatus:(d,info)=>info.on?'On':'Off'});
-for(const name of ['findRoom','deviceEntries','prepareMorphReturn','paintDeviceCard'])p[name]=proto[name];
+for(const name of ['findRoom','deviceEntries','resolveCardDevice','prepareMorphReturn','paintDeviceCard'])p[name]=proto[name];
 window.original=r.querySelector('.v41-card');Object.assign(original.dataset,{vegaRoom:'A',vegaEntity:'switch.test',originRoom:'0'});
 original.querySelector('small').classList.add('device-status');
 p._hass.states['switch.test'].state='off';p._popup.open(d,original);

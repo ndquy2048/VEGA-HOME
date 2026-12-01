@@ -1,5 +1,5 @@
 /* VEGA HOME: custom dialogs for lights, fans, climate and simple switches. */
-import {fanCapabilities} from './vega-device-model.js?v=v215c1';
+import {fanCapabilities} from './vega-device-model.js?v=v216c1';
 
 // Display labels are localized; service values remain the original HA values.
 const LIGHT_COLORS = [
@@ -58,7 +58,7 @@ export function installVegaPopup(panel) {
   if (panel._popup) return panel._popup;
   const root = panel.shadowRoot;
   const t = (key, vars) => panel.t(key, vars);
-  const cssName='vega-popup.css',cssURL='/vega_home_static/vega-popup.css?v=v215c1';
+  const cssName='vega-popup.css',cssURL='/vega_home_static/vega-popup.css?v=v216c1';
   panel._surface?.registerStylesheet(cssName,cssURL);
   let pendingOpen=0,waitingOpen=false;
 
@@ -660,6 +660,7 @@ export function installVegaPopup(panel) {
     if(sourceIdentity.user!==panel._hass?.user?.id||sourceIdentity.entry!==panel._panelInfo?.config?.entry_id||sourceIdentity.tab!==panel.tab)return -1;
     const ri=panel.findRoom?.(sourceIdentity.room,sourceIdentity.area)??-1;
     if(panel.room!==(sourceIdentity.home?-1:ri))return -1;
+    if(sourceIdentity.area&&panel.rooms?.[ri]?.area_id!==sourceIdentity.area)return -1;
     return ri;
   }
   function sourceEntry(){
@@ -868,13 +869,19 @@ export function installVegaPopup(panel) {
     event.preventDefault();event.stopPropagation();
     suppressBrightnessClick=true;
     if(event.type==='pointerup')brightnessPointerMove(event);
-    cancelBrightness();
     if(event.type!=='pointerup'||!alive(entity())){
-      sliderPreview=alive(entity())?drag.previous:null;armPreviewExpiry();lastRendered='';render(true);return;
+      abortBrightness(drag);return;
     }
+    cancelBrightness();
     const value=drag.value;lastPointerCommit={input:drag.nodes.input,value,until:Date.now()+200};
     sliderPreview={kind:'brightness',value,until:Date.now()+3500};paintRange('brightness',value,drag.nodes);
     void service('light','turn_on',{brightness_pct:value});
+  }
+  function abortBrightness(drag){
+    suppressBrightnessClick=true;
+    cancelBrightness();
+    sliderPreview=alive(entity())?drag.previous:null;
+    armPreviewExpiry();lastRendered='';render(true);
   }
   function rangeDown(event){
     const slider=event.target.closest('input[data-range]');
@@ -938,6 +945,9 @@ export function installVegaPopup(panel) {
     const hue = ((Math.atan2(dx,-dy)*180/Math.PI)+360)%360;
     const saturation = clamp(Math.hypot(dx,dy)/radius*100,0,100);
     chosenHS = [Math.round(hue),Math.round(saturation)];
+    paintWheelColor({el,marker,preview},hue,saturation);
+  }
+  function paintWheelColor({el,marker,preview},hue,saturation){
     el.style.setProperty('--dot-x',(50 + Math.sin(hue*Math.PI/180)*saturation/2)+'%');
     el.style.setProperty('--dot-y',(50 - Math.cos(hue*Math.PI/180)*saturation/2)+'%');
     el.setAttribute('aria-valuenow',String(Math.round(hue)));
@@ -949,7 +959,7 @@ export function installVegaPopup(panel) {
     if (!el || event.button!==0 || !current || overlay.inert || !alive(entity()) || view!=='color' || wheelDrag) return;
     event.preventDefault();event.stopPropagation();
     wheelDrag={el,id:event.pointerId,marker:el.querySelector('.ap-wheel-marker'),preview:body.querySelector('.ap-color-preview'),
-      x:event.clientX,y:event.clientY,frame:0};
+      x:event.clientX,y:event.clientY,frame:0,startColor:chosenHS.slice()};
     dragging=true;
     try{el.setPointerCapture?.(event.pointerId);}catch(_){}
     updateWheel(wheelDrag);
@@ -980,6 +990,22 @@ export function installVegaPopup(panel) {
     try{if(drag.el.hasPointerCapture?.(drag.id))drag.el.releasePointerCapture(drag.id);}catch(_){}
   }
   function wheelUp(event) {
+    const drag=wheelDrag;
+    if(!drag||drag.id!==event.pointerId)return;
+    drag.x=event.clientX;drag.y=event.clientY;
+    endWheel();
+    updateWheel(drag);
+  }
+  function wheelCancel(event){
+    const drag=wheelDrag;
+    if(!drag||drag.id!==event.pointerId)return;
+    endWheel();
+    chosenHS=drag.startColor;
+    if(drag.el.isConnected)paintWheelColor(drag,...chosenHS);
+  }
+  function wheelLostCapture(event){
+    // A capture event carries no usable terminal position. Keep the last
+    // valid position already received, including a pending frame sample.
     if(wheelDrag?.id===event.pointerId)endWheel(true);
   }
   function wheelKey(event) {
@@ -1035,7 +1061,13 @@ export function installVegaPopup(panel) {
   body.addEventListener('pointerup',brightnessPointerEnd);
   body.addEventListener('pointercancel',brightnessPointerEnd);
   body.addEventListener('lostpointercapture',brightnessPointerEnd);
-  const cancelOnResize=()=>{if(sliderDrag?.kind==='brightness'){cancelBrightness();sliderPreview=null;render(true);}};
+  const cancelOnResize=()=>{
+    const drag=sliderDrag;
+    if(drag?.kind!=='brightness')return;
+    const {top,height}=drag.shell.getBoundingClientRect();
+    if(Math.abs(top-drag.rect.top)<.5&&Math.abs(height-drag.rect.height)<.5)return;
+    abortBrightness(drag);
+  };
   window.addEventListener('resize',cancelOnResize);
   body.addEventListener('pointerdown',rangeDown);
   body.addEventListener('pointerup',rangeUp);
@@ -1043,7 +1075,7 @@ export function installVegaPopup(panel) {
   body.addEventListener('pointerdown',wheelDown);
   body.addEventListener('pointermove',wheelMove);
   body.addEventListener('pointerup',wheelUp);
-  body.addEventListener('pointercancel',wheelUp);body.addEventListener('lostpointercapture',wheelUp);
+  body.addEventListener('pointercancel',wheelCancel);body.addEventListener('lostpointercapture',wheelLostCapture);
   const nativeRangeKey=event=>{if(event.target.matches?.('input[data-range]'))lastPointerCommit=null;};
   body.addEventListener('keydown',nativeRangeKey);
   body.addEventListener('keydown',wheelKey);
@@ -1117,7 +1149,7 @@ export function installVegaPopup(panel) {
       body.removeEventListener('pointerdown',rangeDown);body.removeEventListener('pointerup',rangeUp);body.removeEventListener('pointercancel',rangeCancel);body.removeEventListener('pointerdown',wheelDown);
       body.removeEventListener('pointermove',wheelMove);
       body.removeEventListener('pointerup',wheelUp);
-      body.removeEventListener('pointercancel',wheelUp);body.removeEventListener('lostpointercapture',wheelUp);
+      body.removeEventListener('pointercancel',wheelCancel);body.removeEventListener('lostpointercapture',wheelLostCapture);
       body.removeEventListener('keydown',nativeRangeKey);body.removeEventListener('keydown',wheelKey);
       window.removeEventListener('keydown',keydown);
       overlay.remove();panel._surface?.releaseStylesheet(cssName);

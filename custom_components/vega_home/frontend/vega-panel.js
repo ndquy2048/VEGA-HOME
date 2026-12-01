@@ -1,10 +1,10 @@
-import {DEFAULT_ICONS,normalizeIcon,entityKind,mdiIconMarkup,paletteStyle,MDI_READY} from './vega-icons.js?v=v215c1';
-import {fanCapabilities,climateControls,monitoredPlayers} from './vega-device-model.js?v=v215c1';
-import {installVegaLocale,LOCALE_WORDS,LANGUAGE_META} from './vega-i18n.js?v=v215c1';
-import { installVegaConfiguration } from './vega-config.js?v=v215c1';
-import { installVegaAppearance } from "./vega-v41.js?v=v215c1";
-import { installVegaSurface } from "./vega-surface.js?v=v215c1";
-import {vegaRequest} from './vega-request.js?v=v215c1';
+import {DEFAULT_ICONS,normalizeIcon,entityKind,mdiIconMarkup,paletteStyle,MDI_READY} from './vega-icons.js?v=v216c1';
+import {fanCapabilities,climateControls,monitoredPlayers} from './vega-device-model.js?v=v216c1';
+import {installVegaLocale,LOCALE_WORDS,LANGUAGE_META} from './vega-i18n.js?v=v216c1';
+import { installVegaConfiguration } from './vega-config.js?v=v216c1';
+import { installVegaAppearance } from "./vega-v41.js?v=v216c1";
+import { installVegaSurface } from "./vega-surface.js?v=v216c1";
+import {vegaRequest} from './vega-request.js?v=v216c1';
 const DEVICE_MEMORY_FIELDS = {
   light:['brightness','color_mode','color_temp_kelvin','hs_color','effect'],
   climate:['temperature','fan_mode','swing_mode','swing_horizontal_mode','target_temp_high','target_temp_low','preset_mode'],
@@ -26,6 +26,9 @@ function sameAttribute(value, previous) {
   return Array.isArray(value)
     ? Array.isArray(previous) && value.length === previous.length && value.every((v, i) => v === previous[i])
     : value === previous;
+}
+function canRememberDevice(entity) {
+  return entity && entity.state!=='off' && entity.state!=='unknown' && entity.state!=='unavailable';
 }
 function isUnavailable(state) {
   return !state || state === 'unknown' || state === 'unavailable';
@@ -54,7 +57,7 @@ class VegaHomePanel extends HTMLElement {
     this._deviceCards = null;
     this.tab = 0;
     this.tabTransition = null;
-    this.deviceMemoryIDs = [];
+    this._deviceMemoryFields = new Map();
     this.cameraTimer = null;
     this.cameraMode = null;
     this.cameraKey = null;
@@ -101,7 +104,7 @@ class VegaHomePanel extends HTMLElement {
   // The version displayed by every settings/editor dialog follows the HA
   // integration manifest so dialogs display the current integration version.
   get releaseVersion() {
-    return this._panelInfo?.config?.integration_version || '2.1.5';
+    return this._panelInfo?.config?.integration_version || '2.1.6';
   }
 
   /* KẾT NỐI HOME ASSISTANT */
@@ -209,9 +212,9 @@ class VegaHomePanel extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
       <style>${this.styles()}</style>
-      <link rel="stylesheet" href="/vega_home_static/vega-style.css?v=v215c1">
-      <link rel="stylesheet" href="/vega_home_static/vega-v41.css?v=v215c1">
-      <link rel="stylesheet" href="/vega_home_static/vega-setup.css?v=v215c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-style.css?v=v216c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-v41.css?v=v216c1">
+      <link rel="stylesheet" href="/vega_home_static/vega-setup.css?v=v216c1">
 
       <div class="app">
 
@@ -368,7 +371,7 @@ class VegaHomePanel extends HTMLElement {
     if(!this.isLockAllowed())return Promise.resolve(null);
     if(this._screensaver)return Promise.resolve(this._screensaver);
     if(this._screensaverLoading)return this._screensaverLoading;
-    this._screensaverLoading=import("/vega_home_static/vega-screensaver.js?v=v215c1")
+    this._screensaverLoading=import("/vega_home_static/vega-screensaver.js?v=v216c1")
       .then(({ installVegaScreensaver }) => {
         if (this.isConnected&&this.isLockAllowed()) {
           this._screensaver = installVegaScreensaver(this);
@@ -386,7 +389,7 @@ class VegaHomePanel extends HTMLElement {
   loadPopup() {
     if(this._popup || this._popupLoading)return;
     this._popupLoading=true;
-    import("/vega_home_static/vega-popup.js?v=v215c1")
+    import("/vega_home_static/vega-popup.js?v=v216c1")
       .then(({ installVegaPopup }) => {
         if (this.isConnected) {
           this._popup = installVegaPopup(this);
@@ -400,7 +403,7 @@ class VegaHomePanel extends HTMLElement {
   loadMedia() {
     if(this._media)return Promise.resolve(this._media);
     if(this._mediaLoading)return this._mediaLoading;
-    this._mediaLoading=import('/vega_home_static/vega-media.js?v=v215c1')
+    this._mediaLoading=import('/vega_home_static/vega-media.js?v=v216c1')
       .then(({ installVegaMedia }) => {
         if (this.isConnected) {
           this._media = installVegaMedia(this);
@@ -485,7 +488,7 @@ class VegaHomePanel extends HTMLElement {
   loadMusicPage() {
     if(this._musicPage||this._musicPageLoading)return;
     this._musicPageLoading=true;
-    import('/vega_home_static/vega-music-page.js?v=v215c1')
+    import('/vega_home_static/vega-music-page.js?v=v216c1')
       .then(({installVegaMusicPage}) => {
         if(this.isConnected){this._musicPage=installVegaMusicPage(this);
           if(this._musicOpenQueued){this._musicOpenQueued=false;this._musicPage.open(...this._musicOrigin);}}
@@ -868,8 +871,15 @@ class VegaHomePanel extends HTMLElement {
       this.restoreRoom();
     }
     this.rememberRoom();
-    this.deviceMemoryIDs=[...new Set(this.rooms.flatMap(room=>(room.devices||[])
-      .flatMap(device=>[device.entity_id,...this.climateControls(device).map(control=>control.entity_id)])))];
+    this._deviceMemoryFields.clear();
+    for(const room of this.rooms){
+      for(const device of room.devices||[]){
+        for(const id of [device.entity_id,...this.climateControls(device).map(control=>control.entity_id)]){
+          const fields=DEVICE_MEMORY_FIELDS[id?.split('.')[0]];
+          if(Array.isArray(fields))this._deviceMemoryFields.set(id,fields);
+        }
+      }
+    }
     this.syncDeviceMemory();
     if(render){
       this._surface?.settleMotion?.();
@@ -1048,16 +1058,25 @@ class VegaHomePanel extends HTMLElement {
     catch(error){console.warn('Unable to save device settings',error);}
   }
   syncDeviceMemory() {
-    if(!this._hass?.states)return;
+    const states=this._hass?.states;
+    if(!states)return;
     let changed=false;
-    for(const id of this.deviceMemoryIDs)if(this.rememberDeviceState(id,false))changed=true;
+    for(const [id,fields] of this._deviceMemoryFields){
+      const entity=states[id];
+      // Compare against saved values even when HA mutated the same object.
+      if(canRememberDevice(entity)&&this.recordDeviceState(id,entity,fields))changed=true;
+    }
     if(changed)this.persistDeviceMemory();
   }
   rememberDeviceState(id,persist=true) {
     const entity=this._hass?.states?.[id];
-    if(!id||!entity||['off','unknown','unavailable'].includes(entity.state))return false;
+    if(!id||!canRememberDevice(entity))return false;
     const fields=DEVICE_MEMORY_FIELDS[id.split('.')[0]];
-    if(!Array.isArray(fields))return false;
+    if(!Array.isArray(fields)||!this.recordDeviceState(id,entity,fields))return false;
+    if(persist)this.persistDeviceMemory();
+    return true;
+  }
+  recordDeviceState(id,entity,fields) {
     const previous=this._lastDevices[id];
     const saved=previous?.attributes||{};
     let attributes=saved;
@@ -1073,7 +1092,6 @@ class VegaHomePanel extends HTMLElement {
     }
     if(previous?.state===entity.state&&attributes===saved)return false;
     this._lastDevices[id]={state:entity.state,attributes};
-    if(persist)this.persistDeviceMemory();
     return true;
   }
   // Record values edited in our popups even if HA still reports the prior state.
@@ -1819,13 +1837,24 @@ class VegaHomePanel extends HTMLElement {
     const entries=this.deviceEntries();
     const cards=new Map();
     for (const card of this.shadowRoot.querySelectorAll('#content > .v41-device-wrap [data-device]')) {
-      const device=entries[Number(card.dataset.device)]?.device;
+      const {device:index,vegaEntity,vegaRoom,vegaArea}=card.dataset;
+      const candidate=entries[Number(index)];
+      const room=this.rooms[candidate?.roomIndex];
+      // Renders normally agree with the index. During a deferred rebuild
+      // its old DOM position can refer to another device or room.
+      const matches=candidate?.device.entity_id===vegaEntity && room?.name===vegaRoom && (room?.area_id||'')===vegaArea;
+      const device=matches?candidate.device:this.resolveCardDevice(card);
       if (device) {
         const fields=DEVICE_CARD_FIELDS[device.entity_id.split('.')[0]] || NO_CARD_FIELDS;
         cards.set(card,{card,grid:card.parentElement,device,fields,painted:null});
       }
     }
     return cards;
+  }
+
+  onCardRestored(card) {
+    // A deferred rebuild may have collected the grid while this card was lifted.
+    if(this._deviceCards&&!this._deviceCards.has(card))this._deviceCards=null;
   }
 
   updateDeviceCard(entry) {
@@ -1849,18 +1878,25 @@ class VegaHomePanel extends HTMLElement {
 
   // Refresh the lifted original only when its stable room/entity identity
   // still maps uniquely to the current view. No dispatch or configuration change.
-  prepareMorphReturn(card) {
+  resolveCardDevice(card) {
     const d=card?.dataset;
-    if(!d?.vegaEntity||!Array.isArray(this.rooms))return false;
+    if(!d?.vegaEntity||!Array.isArray(this.rooms))return null;
     const roomIndex=this.findRoom(d.vegaRoom,d.vegaArea);
-    if (roomIndex<0 || (this.room!==-1 && this.room!==roomIndex)) return false;
-    const matches=(this.rooms[roomIndex]?.devices||[]).filter(device=>device.entity_id===d.vegaEntity);
-    if(matches.length!==1)return false;
+    if (roomIndex<0 || (this.room!==-1 && this.room!==roomIndex)) return null;
+    const room=this.rooms[roomIndex];
+    if(d.vegaArea&&(room.area_id||'')!==d.vegaArea)return null;
+    const matches=(room.devices||[]).filter(device=>device.entity_id===d.vegaEntity);
+    return matches.length===1?matches[0]:null;
+  }
+
+  prepareMorphReturn(card) {
+    const device=this.resolveCardDevice(card);
+    if(!device)return false;
     // The lifted card may be painted again before a new HA state arrives.
     // Invalidate its old on-grid snapshot so the handoff compares correctly.
     const entry=this._deviceCards?.get(card);
     if (entry) entry.painted=null;
-    this.paintDeviceCard(card,matches[0]);return true;
+    this.paintDeviceCard(card,device);return true;
   }
 
   paintDeviceCard(card,device,offlineMinutes) {

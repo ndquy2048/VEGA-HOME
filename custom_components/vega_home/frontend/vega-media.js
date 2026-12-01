@@ -2,7 +2,7 @@
 export function installVegaMedia(panel) {
   if (panel._media) return panel._media;
   const root = panel.shadowRoot;
-  const cssName='vega-media.css',cssURL='/vega_home_static/vega-media.css?v=v215c1';
+  const cssName='vega-media.css',cssURL='/vega_home_static/vega-media.css?v=v216c1';
   panel._surface?.registerStylesheet(cssName,cssURL);
   let pendingOpen=0;
   const overlay = document.createElement('div');

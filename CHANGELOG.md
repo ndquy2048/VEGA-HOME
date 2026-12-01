@@ -1,5 +1,12 @@
 # VEGA HOME releases
 
+## 2.1.6 — Card identity and gesture stability
+
+- Resolve visible and returning device cards by room and entity when configuration changes while the popup covers the grid.
+- Keep brightness gestures active through resize events that leave the slider track in place.
+- Use the release position on the color wheel, restore the prior selection on cancel, and retain the last valid sample on capture loss.
+- Resolve memory field lists when configuration loads and preserve last-on values from in-place Home Assistant updates.
+
 ## 2.1.5 — Dashboard and popup performance
 
 - Update device cards when their displayed state changes. Keep the lifted card and the dashboard in sync during the popup return.

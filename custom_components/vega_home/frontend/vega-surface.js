@@ -429,7 +429,10 @@ export function installVegaSurface(panel) {
     if(lease.style===null)node.removeAttribute('style');else node.setAttribute('style',lease.style);
     // A route/config rerender may remove the slot. Never insert a stale card
     // into a different room or replace an unrelated card at the same index.
-    if(slot.isConnected&&app()?.contains(slot))slot.replaceWith(node);else node.remove();
+    if(slot.isConnected&&app()?.contains(slot)){
+      slot.replaceWith(node);
+      panel.onCardRestored?.(node);
+    }else node.remove();
     stage.remove();lease.overlay.style.removeProperty('clip');
     if(node.isConnected)getComputedStyle(node).backgroundColor;
     node.classList.remove('vega-morph-handoff');
